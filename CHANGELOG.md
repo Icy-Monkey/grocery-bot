@@ -5,6 +5,10 @@ All notable changes to this project, newest first.
 ## [Unreleased]
 
 ### Added
+- Shopping list: `/add` (several items at once, optional price and split),
+  `/remove`, `/price`, `/list`, `/exclude`, `/split`, with item and person
+  autocomplete. Late joiners are added to "everyone" items and told which.
+- Friendly error messages, shown only to the person who ran the command.
 - SQLite database with all six tables, created by numbered migrations.
 - `/join` adds you to the group. Members are saved and survive restarts.
 - `/join-as <name>` adds a pretend roommate for testing alone. Only available
