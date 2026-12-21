@@ -1,0 +1,2 @@
+# Libraries this project uses. Install with: pip install -r requirements.txt
+pytest==9.2.0
