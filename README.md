@@ -23,6 +23,7 @@ the address, or use the links in the header (default follows your computer).
 **Needs:** grocery-bot checked out on `next/v1.2` or newer (the dashboard uses
 its stats and export features), and a database the bot has opened at least once
 with that version (so it's upgraded). The dashboard tells you if either is off.
+With `next/v1.3` or newer it also shows the weekly check-in schedule (`/reminders`).
 
 ## Try it with demo data
 

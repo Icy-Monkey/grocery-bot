@@ -142,6 +142,7 @@ def group_page(data: GroupData, generated_at: str, theme: str | None = None) -> 
         f"<a href='{here}?theme=light'>light</a> / <a href='{here}?theme=dark'>dark</a> / "
         f"<a href='{here}'>auto</a></span></header>",
         _kpis(data),
+        _reminder(data),
         "<div class='grid2'>",
         _shopping_list(data),
         _balances(data),
@@ -180,6 +181,21 @@ def _kpis(data: GroupData) -> str:
         for label, value, note in tiles
     )
     return f"<section class='kpis'>{cells}</section>"
+
+
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+def reminder_text(reminder) -> str:
+    if reminder is None:
+        return "Weekly check-in: off (turn it on in Discord with /reminders on)"
+    schedule = reminder.schedule
+    hour = f"{schedule.hour % 12 or 12}{'am' if schedule.hour < 12 else 'pm'}"
+    return f"Weekly check-in: {WEEKDAYS[schedule.weekday]}s at {hour} ({schedule.timezone})"
+
+
+def _reminder(data: GroupData) -> str:
+    return f"<p class='muted'>🔔 {e(reminder_text(data.reminder))}</p>"
 
 
 def _shopping_list(data: GroupData) -> str:

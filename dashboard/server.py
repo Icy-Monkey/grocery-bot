@@ -109,6 +109,11 @@ def summary(data) -> dict:
         ],
         "spent_this_month_cents": data.month.stats.total_cents,
         "weekly": [{"week_start": monday.isoformat(), "cents": cents} for monday, cents in data.weekly],
+        "reminder": None if data.reminder is None else {
+            "weekday": data.reminder.schedule.weekday,  # 0 = Monday
+            "hour": data.reminder.schedule.hour,
+            "timezone": data.reminder.schedule.timezone,
+        },
     }
 
 

@@ -175,3 +175,29 @@ def test_demo_database(tmp_path):
     assert data.all_time.stats.trip_count >= 10
     assert sum(cents > 0 for _, cents in data.weekly) >= 10
     assert len(data.shopping.items) == 4
+
+
+def test_weekly_check_in_is_shown_when_turned_on(db_path):
+    from datetime import datetime, timezone
+
+    from services.grocery import GroceryService
+    from storage.store import Storage
+
+    page_before = render.group_page(_load(db_path), "now")
+    assert "Weekly check-in: off" in page_before
+
+    storage = Storage.open(db_path)  # a writable connection, as the bot would have
+    service = GroceryService(storage)
+    group = service.group_for_server(list_groups(open_read_only(db_path))[0].server_id)
+    service.set_reminder(group, 42, "sunday", 18, "America/New_York", now=datetime.now(timezone.utc))
+    storage.close()
+
+    data = _load(db_path)
+    assert "Weekly check-in: Sundays at 6pm (America/New_York)" in render.group_page(data, "now")
+    from dashboard.server import summary
+    assert summary(data)["reminder"] == {"weekday": 6, "hour": 18, "timezone": "America/New_York"}
+
+
+def _load(db_path):
+    connection = open_read_only(db_path)
+    return load_group(connection, list_groups(connection)[0], today=TODAY)

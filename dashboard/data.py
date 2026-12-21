@@ -87,6 +87,7 @@ class GroupData:
     recent_trips: tuple  # services.grocery.TripReport, newest first
     weekly: tuple[tuple[date, int], ...]  # (Monday of the week, cents spent), oldest first
     people_ever: dict  # person id -> Person, including people who left
+    reminder: object | None = None  # core.reminders.Reminder (grocery-bot v1.3+), if turned on
 
 
 def load_group(connection: sqlite3.Connection, info: GroupInfo, today: date | None = None) -> GroupData:
@@ -106,6 +107,8 @@ def load_group(connection: sqlite3.Connection, info: GroupInfo, today: date | No
         recent_trips=tuple(reversed(reports[-RECENT_TRIPS:])),
         weekly=weekly_totals(reports, today),
         people_ever=month.people,
+        # Weekly check-ins arrived in grocery-bot v1.3; older versions simply have none.
+        reminder=service.reminder(info.id) if hasattr(service, "reminder") else None,
     )
 
 
