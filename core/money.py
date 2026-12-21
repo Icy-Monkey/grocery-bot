@@ -1,0 +1,40 @@
+"""Converting between typed amounts, whole cents, and display text.
+
+Money is always an int number of cents inside the app (spec section 4, rule 1).
+"""
+
+import re
+
+from core.errors import GroceryError
+
+MAX_CENTS = 100_000_00  # $100,000: anything bigger is almost certainly a typo
+
+# Optional $, then dollars, then optionally a dot and 1-2 cent digits.
+# The lookahead (?=...) makes sure there's at least one digit somewhere.
+_AMOUNT = re.compile(r"\$?(?=\.?\d)(\d*)(?:\.(\d{1,2}))?")
+
+
+def parse_cents(text: str) -> int:
+    """Turn input like '4.29', '$4.29', '4.5', '4' or '.99' into whole cents.
+
+    Raises GroceryError for anything that isn't a valid, positive amount.
+    """
+    cleaned = text.strip().replace(",", "")
+    match = _AMOUNT.fullmatch(cleaned)
+    if not match:
+        raise GroceryError(f"'{text}' isn't a price I understand. Try something like 4.29 or $4.29.")
+    dollars, cents = match.groups()
+    total = int(dollars or "0") * 100 + int((cents or "0").ljust(2, "0"))
+    if total == 0:
+        raise GroceryError("A price has to be more than $0.00.")
+    if total > MAX_CENTS:
+        raise GroceryError(f"{format_cents(total)} looks too big for groceries. Check for a typo.")
+    return total
+
+
+def format_cents(cents: int) -> str:
+    """Turn 429 into '$4.29' and 123456 into '$1,234.56'."""
+    if cents < 0:
+        return f"-{format_cents(-cents)}"
+    dollars, remainder = divmod(cents, 100)
+    return f"${dollars:,}.{remainder:02d}"
