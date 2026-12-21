@@ -44,21 +44,21 @@ def plan_page(week: WeekPlan, recipes: list[Recipe], today: date, token: str, no
 def _day_card(day: date, meals, recipes: list[Recipe], week_start: date, today: date, token: str) -> str:
     items = "".join(
         f'<li><span><a href="/recipes/{meal.recipe.id}?servings={meal.servings}">{e(meal.recipe.name)}</a>'
-        f' <span class="muted small">for {meal.servings}</span></span>'
+        f' <span class="muted small nowrap">for {meal.servings}</span></span>'
         f'{post_button(f"/plan/{meal.id}/delete", "remove", token, {"week": week_start.isoformat()})}</li>'
         for meal in meals
     )
     add_form = ""
     if recipes:
-        options = "".join(f'<option value="{recipe.id}">{e(recipe.name)} ({recipe.servings})</option>' for recipe in recipes)
+        options = "".join(f'<option value="{recipe.id}">{e(recipe.name)} (serves {recipe.servings})</option>' for recipe in recipes)
         add_form = (
-            f'<form method="post" action="/plan" class="row">{csrf_field(token)}'
+            f'<form method="post" action="/plan" class="add-meal">{csrf_field(token)}'
             f'<input type="hidden" name="day" value="{day.isoformat()}">'
-            f'<div><label class="hint" for="r-{day}">Add a recipe</label>'
-            f'<select id="r-{day}" name="recipe_id">{options}</select></div>'
-            f'<div class="shrink" style="width:5.5rem"><label class="hint" for="s-{day}">Servings</label>'
-            f'<input id="s-{day}" type="number" name="servings" min="1" max="100" placeholder="same"></div>'
-            '<div class="shrink"><button class="secondary">Add</button></div></form>'
+            f'<label class="hint" for="r-{day}">Add a recipe</label>'
+            f'<select id="r-{day}" name="recipe_id" required><option value="">Choose a recipe…</option>{options}</select>'
+            '<div class="row">'
+            f'<input id="s-{day}" type="number" name="servings" min="1" max="100" placeholder="servings" aria-label="Servings (blank: the recipe\'s own)">'
+            '<button class="secondary shrink">Add</button></div></form>'
         )
     badge = '<span class="badge">today</span>' if day == today else ""
     empty = '<p class="muted small">Nothing planned.</p>' if not meals else ""
@@ -134,7 +134,7 @@ def recipe_page(
         f'<p class="muted">{meta}</p>{scaled_note}'
         '<div class="grid2"><section class="card stack"><h2>Ingredients</h2>'
         f'<form method="get" action="/recipes/{recipe.id}" class="row">'
-        f'<div><label class="hint" for="servings">Make it for</label>'
+        f'<div class="shrink" style="width:7rem"><label class="hint" for="servings">Make it for</label>'
         f'<input id="servings" type="number" name="servings" min="1" max="100" value="{scaled.servings}"></div>'
         '<div class="shrink"><button class="secondary">Scale</button></div></form>'
         f"<ul>{lines}</ul>"
@@ -164,9 +164,9 @@ def recipe_form_page(form: RecipeForm, token: str, recipe_id: int | None = None,
         paste_box = (
             '<section class="card stack"><h2>Paste a recipe</h2>'
             '<p class="muted small">Copy a recipe from a website or your notes and paste it here. '
-            "It fills in the form below for you to check before saving.</p>"
+            "It fills in the recipe form for you to check before saving.</p>"
             f'<form method="post" action="/recipes/paste" class="stack">{csrf_field(token)}'
-            f'<textarea name="text" aria-label="Recipe text" placeholder="Pancakes&#10;Serves 4&#10;&#10;Ingredients&#10;1 1/2 cups flour&#10;2 eggs&#10;&#10;Instructions&#10;Mix and cook.">{e(paste)}</textarea>'
+            f'<textarea name="text" rows="14" aria-label="Recipe text" placeholder="Pancakes&#10;Serves 4&#10;&#10;Ingredients&#10;1 1/2 cups flour&#10;2 eggs&#10;&#10;Instructions&#10;Mix and cook.">{e(paste)}</textarea>'
             '<button class="secondary">Fill in the form</button></form></section>'
         )
     body = (

@@ -71,6 +71,9 @@ ul.plain > li:last-child { border-bottom: none; }
 .checklist input { flex: none; }
 .checklist input:checked + span { text-decoration: line-through; color: var(--muted); }
 .steps { white-space: pre-wrap; }
+.nowrap { white-space: nowrap; }
+form.add-meal { display: grid; gap: .4rem; }
+form.add-meal select { min-width: 0; }
 details summary { cursor: pointer; color: var(--muted); }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 """
