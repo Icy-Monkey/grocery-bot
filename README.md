@@ -3,65 +3,139 @@
 A Discord bot that keeps a shared grocery list for roommates, splits costs
 fairly to the cent, and tracks who owes whom.
 
-**Status:** early development (version 1 in progress). See the
-[spec](docs/specs/v1.md) for what's planned.
+```
+/add milk price:3.99          → Added milk ($3.99) #1, split among everyone.
+/add chips split:me           → Added chips #2, split among Jackson only.
+/paid                         → 🧾 Jackson paid $7.49 for 2 items.
+                                 • Sam owes Jackson $1.33 ...
+/balance                      → 💰 Sam owes Jackson $1.33 ...
+/settle Sam                   → ✅ Settled up: Sam paid Jackson back $1.33.
+```
 
-## Project layout
+## Commands
 
-| Folder / file | What it's for |
+| Command | What it does |
 |---|---|
-| `bot/` | Discord commands and replies |
-| `core/` | Money math and list rules (plain Python) |
-| `storage/` | Saving and loading data with SQLite |
-| `tests/` | Automated tests, run with `pytest` |
-| `config.py` | Reads settings from `.env` |
-| `docs/` | The spec and notes on design decisions |
+| `/join` | Join the group so you can be part of splits |
+| `/add <items> [price] [split]` | Add items. Separate several with commas: `/add milk, eggs, bread`. `split` is `everyone` (default), `me`, or names and @mentions: `split:Sam, Alex` |
+| `/price <item> <amount>` | Set or change a price: `/price milk 3.99` |
+| `/remove <item>` | Take an item off the list |
+| `/list` | Show the list, prices, and who shares each item |
+| `/exclude <item> <person>` | Leave someone out of an item's split |
+| `/split <item> <who>` | Change who shares an item |
+| `/paid [by]` | Record that you (or `by:Sam`) bought everything on the list. Shows who owes what and starts a fresh list. Refuses if an item has no price |
+| `/trip` | Show the breakdown of the last purchase |
+| `/undo-paid` | Undo the last `/paid` (only if none of its debts were settled) |
+| `/balance` | Who owes whom across all trips, netted per pair |
+| `/settle <person>` | Mark everything between you and someone as paid back |
+| `/help` | Show all commands (only you see it) |
+| `/join-as <name>` | Test mode only: add a pretend roommate |
+
+**Good to know**
+
+- Items with the same name are fine (your chips, my chips). Each item has a
+  number like `#7`, and autocomplete suggests items as `#7 chips (Sam only)`.
+  If you type a name that several items share, the bot picks yours, or asks.
+- When someone joins late, they're added to every "everyone" item still on the
+  list, and the bot says which, so the group can `/exclude` them if needed.
+- Money is split to the exact cent. Leftover cents go first to whoever added
+  the item, then in the order people joined.
+- Error messages are only visible to you. Everything else is posted for the
+  group to see. The bot never pings anyone.
 
 ## Setup
 
-You need Python 3.10 or newer.
+You need Python 3.10 or newer and a Discord server where you can add bots.
+
+### 1. Get the code and install
 
 ```bash
-# 1. Make a private Python environment for this project and turn it on
-python3 -m venv venv
-source venv/bin/activate
-
-# 2. Install the libraries
-pip install -r requirements.txt
-
-# 3. Create your settings file, then fill in real values
-cp .env.example .env
-
-# 4. Run the tests
-pytest
+git clone https://github.com/Icy-Monkey/grocery-bot.git
+cd grocery-bot
+python3 -m venv venv              # a private Python environment for this project
+source venv/bin/activate          # turn it on (do this in every new terminal)
+pip install -r requirements.txt   # install discord.py and pytest
+cp .env.example .env              # your settings file (never committed)
 ```
 
-## Create the Discord bot (one time)
+### 2. Create the Discord bot
 
 1. Go to the [Discord Developer Portal](https://discord.com/developers/applications)
    and click **New Application**. Name it (e.g. "Grocery Bot").
 2. Open the **Bot** tab and click **Reset Token**. Copy the token into `.env`
    as `DISCORD_TOKEN=...`. Treat it like a password: anyone with it controls the bot.
 3. Open **OAuth2 → URL Generator**. Tick the scopes `bot` and
-   `applications.commands`, then under bot permissions tick **Send Messages**.
+   `applications.commands`. Under bot permissions, tick **Send Messages**.
 4. Open the generated URL in your browser and add the bot to your server.
 
-## Run the bot
+### 3. Run it
 
 ```bash
 source venv/bin/activate
 python3 -m bot
 ```
 
-When it prints `Logged in as ...`, type `/ping` in your server. The bot replies
-`pong`. Press `Ctrl+C` to stop it. New or changed commands can take a minute
-to appear in Discord, and restarting the Discord app makes them show up sooner.
+When it prints `Logged in as ...`, type `/` in your server to see the
+commands. New or changed commands can take a minute to appear. Restarting
+the Discord app makes them show up sooner. Press `Ctrl+C` to stop the bot.
 
-Data is saved in the file named by `DATABASE_PATH` (default `grocery.db`).
-Delete that file to start over with an empty group.
+Data is saved in the file named by `DATABASE_PATH` (default `grocery.db`) and
+survives restarts. Delete that file to start over.
 
 ### Testing alone
 
 Set `ENABLE_TEST_COMMANDS=true` in `.env` and restart the bot. That turns on
-`/join-as <name>`, which adds pretend roommates so you can try splits with one
-Discord account. Set it back to `false` for real use.
+`/join-as <name>` for pretend roommates. Use `/paid by:Sam` to have a pretend
+roommate pay. Set it back to `false` for real use and the command disappears.
+
+## Settings (`.env`)
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `DISCORD_TOKEN` | Your bot's token (required, secret) | none |
+| `DATABASE_PATH` | Where the SQLite database file is saved | `grocery.db` |
+| `ENABLE_TEST_COMMANDS` | `true` turns on `/join-as` | `false` |
+
+## How it's built
+
+```
+Discord → bot/ ──→ services/ ──→ core/     (rules and money math, plain Python)
+                            └──→ storage/  (SQLite and migrations)
+```
+
+| Folder | Its one job |
+|---|---|
+| `bot/` | Turn Discord commands into service calls, and results into messages |
+| `services/` | One method per use case: join, add items, pay, settle… |
+| `core/` | Splitting, rounding, balances and list rules, with no Discord or SQL |
+| `storage/` | Saving and loading. `storage/migrations/` holds numbered SQL files |
+| `config.py` | Reads `.env`, the only place settings come from |
+| `tests/` | Automated tests, run with `pytest` |
+| `docs/` | The [spec](docs/specs/v1.md) and [decision notes](docs/decisions/) explaining each design choice |
+
+`tests/test_architecture.py` fails if a layer imports something it shouldn't
+(for example, Discord code in `core/`), so the structure stays clean.
+
+### Adding a feature
+
+1. Branch: `git switch -c feature/<name>`.
+2. Rules or math → `core/`, with tests. Saving data → `storage/` (a new table
+   or column means a new numbered file in `storage/migrations/`; never edit an
+   old one).
+3. Wire it up as a method in `services/grocery.py`.
+4. Add the Discord command in a file under `bot/commands/` and register it in
+   `bot/commands/__init__.py`. `/help` picks it up automatically.
+5. Run `pytest`, then open a pull request.
+
+A different chat app (e.g. iMessage) would be a new folder beside `bot/` that
+calls the same `services/`. A cloud database would only change `storage/`.
+
+## Tests
+
+```bash
+source venv/bin/activate
+pytest
+```
+
+Tests never touch your real database or Discord. They use temporary database
+files and a fake Discord chat (`tests/conftest.py`).
