@@ -2,6 +2,17 @@
 
 All notable changes to this project, newest first.
 
+## [Unreleased: v1.2] (branch `next/v1.2`)
+
+### Added
+- `/payback <person> <amount>`: partial paybacks (migration 003). `/settle`
+  clears paybacks too.
+- Price memory: unpriced items show last time's price; `/price <item> last`.
+- `/repeat`: put the last trip's items back on the list.
+- `/stats`: spending this month or all time.
+- `/export`: every trip as a CSV file.
+- Test mode: `/leave-as <name>`.
+
 ## [Unreleased: v1.1] (branch `next/v1.1`)
 
 ### Added

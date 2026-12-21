@@ -115,3 +115,17 @@ owe Sam **$3.34**, Alex owes Sam **$3.33**.
 | 9.5 | Settle up, then `/leave` | `Sam left the group...`, and you're removed from open items |
 | 9.6 | `/join` again | Welcome back, added to open "everyone" items |
 | 9.7 | Restore a backup: stop the bot, copy a file from `backups/` over `grocery.db`, start | The data from that backup is back |
+
+## 10. Version 1.2 (branch `next/v1.2` only)
+
+| # | Do | Expect |
+|---|---|---|
+| 10.1 | Owe Sam $3.34, then `/payback person:Sam amount:2` | `Jackson paid Sam back $2.00. Still owed: $1.34.` |
+| 10.2 | `/payback person:Sam amount:50` | Private: `You only owe Sam $1.34...` |
+| 10.3 | `/payback person:Sam amount:1.34` | `...You're all square now ✅`; `/balance` no longer lists you |
+| 10.4 | Buy milk at $3.99, then `/add item:milk` | Reply mentions `Last time it was $3.99` |
+| 10.5 | `/price item:milk amount:last` | `milk is now $3.99.` |
+| 10.6 | After a `/paid`, run `/repeat` | Last trip's items are back on the list, unpriced |
+| 10.7 | `/stats` and `/stats period:all` | Totals, who paid, each share, top items |
+| 10.8 | `/export` | A private message with `grocery-trips.csv`; opens in a spreadsheet |
+| 10.9 | `/leave-as name:Sam` (settled up) | `Sam left the group...` |
