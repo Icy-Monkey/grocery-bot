@@ -303,3 +303,38 @@ def test_all_trip_reports_oldest_first(service, group, people):
     reports = service.all_trip_reports(group)
 
     assert [report.trip.items[0].name for report in reports] == ["milk", "eggs"]
+
+
+# --- Weekly reminders ---
+
+
+def test_reminder_is_due_once_at_the_next_scheduled_time(service, group, people):
+    from datetime import datetime, timedelta, timezone
+
+    jackson, *_ = people
+    service.add_items(group, jackson, ["milk"], None, SplitRequest())
+    turned_on = datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)  # a Sunday morning
+    service.set_reminder(group, 777, "Sunday", 18, "UTC", now=turned_on)
+
+    assert service.due_reminders(turned_on) == []  # never an instant catch-up
+    six_pm = turned_on.replace(hour=18, minute=2)
+    [due] = service.due_reminders(six_pm)
+    assert (due.channel_id, [i.name for i in due.shopping.items]) == (777, ["milk"])
+
+    service.mark_reminder_sent(group, six_pm)
+    assert service.due_reminders(six_pm + timedelta(minutes=5)) == []
+    assert len(service.due_reminders(six_pm + timedelta(days=7))) == 1
+
+
+def test_reminder_settings_are_checked(service, group, people):
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    with pytest.raises(GroceryError, match="day of the week"):
+        service.set_reminder(group, 1, "funday", 18, "UTC", now)
+    with pytest.raises(GroceryError, match="0 to 23"):
+        service.set_reminder(group, 1, "sunday", 24, "UTC", now)
+    with pytest.raises(GroceryError, match="isn't a timezone"):
+        service.set_reminder(group, 1, "sunday", 18, "Nowhere/Land", now)
+    with pytest.raises(GroceryError, match="already off"):
+        service.stop_reminder(group)
