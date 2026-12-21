@@ -4,6 +4,7 @@ These check what users actually see: the reply text and whether it's private.
 The rules themselves are tested in the core and service tests.
 """
 
+from discord import app_commands
 import asyncio
 
 from conftest import JACKSON, SAM, make_bot
@@ -264,8 +265,10 @@ def test_help_lists_every_command_privately(chat):
     reply = chat.run("help")
 
     assert reply.private
-    for command in chat.bot.tree.get_commands():
-        assert f"`/{command.name}`" in reply.text
+    runnable = [c for c in chat.bot.tree.walk_commands() if not isinstance(c, app_commands.Group)]
+    assert len(runnable) > len(chat.bot.tree.get_commands())  # subcommands are counted
+    for command in runnable:
+        assert f"`/{command.qualified_name}`" in reply.text
     assert len(reply.text) <= 2000
 
 

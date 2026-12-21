@@ -88,3 +88,8 @@ def test_hour_text():
 def test_timezone_autocomplete():
     choices = asyncio.run(timezone_autocomplete(MagicMock(), "new york"))
     assert [c.value for c in choices] == ["America/New_York"]
+
+
+def test_help_lists_each_reminder_subcommand(chat):
+    text = chat.run("help").text
+    assert "/reminders on" in text and "/reminders off" in text and "/reminders status" in text
