@@ -223,6 +223,11 @@ QUICK_START = (
 )
 
 
+def exported(trip_count: int) -> str:
+    trips = "your 1 trip" if trip_count == 1 else f"all {trip_count} trips"
+    return f"Here are {trips}, one row per person per item."
+
+
 def help_text(commands: Sequence[tuple[str, str]]) -> str:
     """The /help message, from (name, description) pairs of every registered command."""
     lines = ["🛒 **Grocery Bot**", QUICK_START, ""]

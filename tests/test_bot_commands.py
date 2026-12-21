@@ -414,6 +414,7 @@ def test_export_sends_a_csv_privately(chat):
     reply = chat.run("export")
 
     assert reply.private
+    assert "your 1 trip," in reply.text
     assert reply.file.filename == "grocery-trips.csv"
     rows = list(csv.DictReader(io.StringIO(reply.file.fp.read().decode("utf-8"))))
     assert [(row["person"], row["share"]) for row in rows] == [
