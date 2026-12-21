@@ -74,3 +74,22 @@ def test_timezone_names():
     assert parse_timezone("America/New_York") == "America/New_York"
     with pytest.raises(GroceryError, match="isn't a timezone"):
         parse_timezone("Mars/Olympus")
+
+
+@pytest.mark.parametrize("zone", ["America/Los_Angeles", "Europe/London"])
+@pytest.mark.parametrize("start", ["2026-02-27", "2026-10-17"])  # 5 weeks across each clock change
+@pytest.mark.parametrize("hour", [0, 1, 2, 3, 23])  # includes the hours that vanish or repeat
+def test_posts_once_per_local_week_across_daylight_saving(zone, start, hour):
+    schedule = ReminderSchedule(weekday=6, hour=hour, timezone=zone)  # Sunday: when clocks change
+    now = at(f"{start} 00:02")
+    last_sent, sent = now, []
+    for _ in range(5 * 7 * 24 * 4):  # every 15 minutes
+        if is_due(schedule, now, last_sent):
+            sent.append(now)
+            last_sent = now
+        now += timedelta(minutes=15)
+
+    # A local week is 167, 168 or 169 real hours long, depending on the clock change.
+    gaps = [(later - earlier) / timedelta(hours=1) for earlier, later in zip(sent, sent[1:])]
+    assert len(sent) >= 4
+    assert all(166.9 <= gap <= 169.1 for gap in gaps), gaps
