@@ -4,6 +4,7 @@ import sqlite3
 
 import pytest
 
+from core.models import SplitType
 from storage.database import connect, migrate, schema_version
 from storage.store import Storage
 
@@ -107,3 +108,77 @@ def test_people_survive_a_restart(db_path):
 
     assert second_run.list_people(group) == [jackson]
     second_run.close()
+
+
+# --- Items ---
+
+
+@pytest.fixture
+def group_with_people(storage):
+    """A group with Jackson (real) and Sam (pretend). Returns (group, jackson, sam)."""
+    group = storage.get_or_create_group(GUILD_ID)
+    jackson = storage.add_person(group, "Jackson", USER_ID)
+    sam = storage.add_person(group, "Sam")
+    return group, jackson, sam
+
+
+def test_add_item_and_read_it_back(storage, group_with_people):
+    group, jackson, sam = group_with_people
+
+    milk = storage.add_item(group, "milk", 399, SplitType.EVERYONE, jackson.id, [jackson.id, sam.id])
+
+    assert milk.name == "milk"
+    assert milk.price_cents == 399
+    assert milk.split_among == (jackson.id, sam.id)
+    assert storage.open_items(group) == [milk]
+
+
+def test_item_price_can_start_empty_and_be_set(storage, group_with_people):
+    group, jackson, _ = group_with_people
+    eggs = storage.add_item(group, "eggs", None, SplitType.ME, jackson.id, [jackson.id])
+
+    storage.set_item_price(eggs.id, 429)
+
+    assert storage.get_item(eggs.id).price_cents == 429
+
+
+def test_remove_item_also_removes_its_splits(storage, group_with_people):
+    group, jackson, sam = group_with_people
+    chips = storage.add_item(group, "chips", None, SplitType.ME, jackson.id, [jackson.id])
+
+    storage.remove_item(chips.id)
+
+    assert storage.open_items(group) == []
+    leftover = storage._connection.execute("SELECT COUNT(*) FROM item_splits").fetchone()[0]
+    assert leftover == 0
+
+
+def test_late_joiner_is_added_only_to_everyone_items(storage, group_with_people):
+    group, jackson, sam = group_with_people
+    milk = storage.add_item(group, "milk", None, SplitType.EVERYONE, jackson.id, [jackson.id, sam.id])
+    storage.add_item(group, "chips", None, SplitType.ME, jackson.id, [jackson.id])
+    alex = storage.add_person(group, "Alex")
+
+    added_to = storage.add_to_everyone_items(group, alex.id)
+
+    assert [item.id for item in added_to] == [milk.id]
+    assert storage.get_item(milk.id).split_among == (jackson.id, sam.id, alex.id)
+
+
+def test_change_and_shrink_a_split(storage, group_with_people):
+    group, jackson, sam = group_with_people
+    pizza = storage.add_item(group, "pizza", None, SplitType.EVERYONE, jackson.id, [jackson.id, sam.id])
+
+    storage.remove_from_split(pizza.id, sam.id)
+    assert storage.get_item(pizza.id).split_among == (jackson.id,)
+
+    storage.set_item_split(pizza.id, SplitType.PEOPLE, [sam.id])
+    changed = storage.get_item(pizza.id)
+    assert changed.split_type is SplitType.PEOPLE
+    assert changed.split_among == (sam.id,)
+
+
+def test_database_refuses_bad_prices(storage, group_with_people):
+    group, jackson, _ = group_with_people
+    with pytest.raises(sqlite3.IntegrityError):
+        storage.add_item(group, "free?", 0, SplitType.ME, jackson.id, [jackson.id])

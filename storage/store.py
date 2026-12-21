@@ -5,14 +5,18 @@ return plain Python values and core/ data types, never database rows.
 """
 
 import sqlite3
+from collections.abc import Sequence
 from pathlib import Path
 
-from core.models import Person
+from core.models import Item, Person, SplitType
 from storage.database import connect, migrate
+
+# Items still on the list have no trip yet.
+_OPEN_ITEMS = "items.group_id = ? AND items.trip_id IS NULL"
 
 
 class Storage:
-    """Saves and loads groups and people."""
+    """Saves and loads groups, people and items."""
 
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
@@ -75,6 +79,119 @@ class Storage:
             "SELECT * FROM people WHERE group_id = ? ORDER BY id", (group_id,)
         ).fetchall()
         return [_to_person(row) for row in rows]
+
+    # --- Items ---
+
+    def add_item(
+        self,
+        group_id: int,
+        name: str,
+        price_cents: int | None,
+        split_type: SplitType,
+        added_by: int,
+        split_among: Sequence[int],
+    ) -> Item:
+        """Put an item on the list, split among the given people."""
+        with self._connection:
+            cursor = self._connection.execute(
+                "INSERT INTO items (group_id, name, price_cents, split_type, added_by)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (group_id, name, price_cents, split_type.value, added_by),
+            )
+            item_id = cursor.lastrowid
+            self._connection.executemany(
+                "INSERT INTO item_splits (item_id, person_id) VALUES (?, ?)",
+                [(item_id, person_id) for person_id in split_among],
+            )
+        return self.get_item(item_id)
+
+    def get_item(self, item_id: int) -> Item | None:
+        items = self._load_items("items.id = ?", (item_id,))
+        return items[0] if items else None
+
+    def open_items(self, group_id: int) -> list[Item]:
+        """Everything still on the list, oldest first."""
+        return self._load_items(_OPEN_ITEMS, (group_id,))
+
+    def set_item_price(self, item_id: int, price_cents: int) -> None:
+        with self._connection:
+            self._connection.execute(
+                "UPDATE items SET price_cents = ? WHERE id = ?", (price_cents, item_id)
+            )
+
+    def remove_item(self, item_id: int) -> None:
+        """Delete an item. Its splits go with it (ON DELETE CASCADE)."""
+        with self._connection:
+            self._connection.execute("DELETE FROM items WHERE id = ?", (item_id,))
+
+    def set_item_split(self, item_id: int, split_type: SplitType, split_among: Sequence[int]) -> None:
+        """Replace who shares an item."""
+        with self._connection:
+            self._connection.execute(
+                "UPDATE items SET split_type = ? WHERE id = ?", (split_type.value, item_id)
+            )
+            self._connection.execute("DELETE FROM item_splits WHERE item_id = ?", (item_id,))
+            self._connection.executemany(
+                "INSERT INTO item_splits (item_id, person_id) VALUES (?, ?)",
+                [(item_id, person_id) for person_id in split_among],
+            )
+
+    def remove_from_split(self, item_id: int, person_id: int) -> None:
+        with self._connection:
+            self._connection.execute(
+                "DELETE FROM item_splits WHERE item_id = ? AND person_id = ?", (item_id, person_id)
+            )
+
+    def add_to_everyone_items(self, group_id: int, person_id: int) -> list[Item]:
+        """Add a late joiner to every 'everyone' item still on the list.
+
+        Returns the items they were added to (decision 0005).
+        """
+        with self._connection:
+            cursor = self._connection.execute(
+                "INSERT OR IGNORE INTO item_splits (item_id, person_id)"
+                f" SELECT id, ? FROM items WHERE {_OPEN_ITEMS} AND split_type = ?",
+                (person_id, group_id, SplitType.EVERYONE.value),
+            )
+        if cursor.rowcount == 0:
+            return []
+        return [
+            item
+            for item in self.open_items(group_id)
+            if item.split_type is SplitType.EVERYONE and person_id in item.split_among
+        ]
+
+    def _load_items(self, condition: str, params: tuple) -> list[Item]:
+        """Load items matching a WHERE condition, with who shares each one.
+
+        `condition` is always one of this file's own fixed strings, never user
+        input; user values only ever go in `params` as ? placeholders.
+        """
+        rows = self._connection.execute(
+            f"SELECT * FROM items WHERE {condition} ORDER BY items.id", params
+        ).fetchall()
+        splits: dict[int, list[int]] = {row["id"]: [] for row in rows}
+        split_rows = self._connection.execute(
+            "SELECT item_splits.item_id, item_splits.person_id FROM item_splits"
+            f" JOIN items ON items.id = item_splits.item_id WHERE {condition}"
+            " ORDER BY item_splits.person_id",
+            params,
+        ).fetchall()
+        for split in split_rows:
+            splits[split["item_id"]].append(split["person_id"])
+        return [_to_item(row, splits[row["id"]]) for row in rows]
+
+
+def _to_item(row: sqlite3.Row, split_among: list[int]) -> Item:
+    return Item(
+        id=row["id"],
+        name=row["name"],
+        price_cents=row["price_cents"],
+        split_type=SplitType(row["split_type"]),
+        added_by=row["added_by"],
+        split_among=tuple(split_among),
+        trip_id=row["trip_id"],
+    )
 
 
 def _to_person(row: sqlite3.Row) -> Person:
