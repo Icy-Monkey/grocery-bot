@@ -285,3 +285,14 @@ def test_balance_shows_your_own_totals(chat):
 
     assert "**You:** you owe **$5.00**." in chat.run("balance").text
     assert "**You:** you're owed **$5.00**." in chat.run("balance", user=SAM).text
+
+
+def test_history(chat):
+    _jackson_sam_alex_with_milk(chat)
+    chat.run("paid", by="Sam")
+    chat.run("settle", person="Sam")
+
+    lines = chat.run("history").text.splitlines()
+
+    assert lines[0] == "📜 **Recent trips** (newest first)"
+    assert lines[1].endswith("Sam paid **$10.00** · 1 item · $3.33 still owed")

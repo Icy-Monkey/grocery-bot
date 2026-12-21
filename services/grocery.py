@@ -83,6 +83,12 @@ class SettleResult:
     debts_settled: int
 
 
+@dataclass(frozen=True)
+class HistoryReport:
+    trips: tuple[Trip, ...]  # newest first
+    people: dict[int, Person]
+
+
 class GroceryService:
     """Every use case, as plain method calls. Raises GroceryError for user mistakes."""
 
@@ -247,6 +253,14 @@ class GroceryService:
         """
         people = {person.id: person for person in self._storage.list_people(group_id)}
         return TripReport(trip=trip, breakdown=calculate_trip(trip.items, trip.paid_by), people=people)
+
+    def history(self, group_id: int, limit: int = 10) -> HistoryReport:
+        """The latest trips, newest first."""
+        trips = self._storage.recent_trips(group_id, limit)
+        if not trips:
+            raise GroceryError("No trips yet. After buying the groceries, run /paid.")
+        people = {person.id: person for person in self._storage.list_people(group_id)}
+        return HistoryReport(trips=tuple(trips), people=people)
 
     # --- Balances ---
 

@@ -5,10 +5,17 @@ from collections.abc import Mapping, Sequence
 
 from discord.utils import escape_markdown
 
-from core.balances import PersonTotals, totals_for
+from core.balances import PersonTotals, outstanding_cents, totals_for
 from core.models import Item, Person, SplitType
 from core.money import format_cents
-from services.grocery import BalanceReport, JoinResult, SettleResult, ShoppingList, TripReport
+from services.grocery import (
+    BalanceReport,
+    HistoryReport,
+    JoinResult,
+    SettleResult,
+    ShoppingList,
+    TripReport,
+)
 
 MAX_MESSAGE_LENGTH = 2000  # Discord's limit for one message
 
@@ -209,4 +216,22 @@ def help_text(commands: Sequence[tuple[str, str]]) -> str:
         "Tips: name several items with commas (`/add milk, eggs`). "
         "In `split`, use `me`, `everyone`, or names (`split:Sam, Alex`)."
     )
+    return "\n".join(lines)
+
+
+def history(report: HistoryReport) -> str:
+    lines = ["📜 **Recent trips** (newest first)"]
+    for trip in report.trips:
+        count = len(trip.items)
+        if not trip.debts:
+            status = "nobody owed anything"
+        elif (unpaid := outstanding_cents(trip.debts)) == 0:
+            status = "all paid back ✅"
+        else:
+            status = f"{format_cents(unpaid)} still owed"
+        lines.append(
+            f"`{trip.created_at[:10]}` {_person(report.people, trip.paid_by)} paid "
+            f"**{format_cents(trip.total_cents)}** · {count} item{'s' if count != 1 else ''} · {status}"
+        )
+    lines.append("The latest trip in detail: `/trip`")
     return "\n".join(lines)

@@ -66,3 +66,8 @@ def totals_for(balances: Iterable[Balance], person_id: int) -> PersonTotals:
         elif balance.creditor_id == person_id:
             owed += balance.amount_cents
     return PersonTotals(owes_cents=owes, owed_cents=owed)
+
+
+def outstanding_cents(debts: Iterable[Debt]) -> int:
+    """How much of these debts hasn't been paid back yet."""
+    return sum(debt.amount_cents for debt in debts if not debt.settled)

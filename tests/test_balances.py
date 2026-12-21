@@ -57,3 +57,11 @@ def test_totals_for_one_person():
     assert totals_for(balances, JACKSON) == PersonTotals(owes_cents=334, owed_cents=500)
     assert totals_for(balances, SAM) == PersonTotals(owes_cents=0, owed_cents=434)
     assert totals_for([], JACKSON) == PersonTotals(owes_cents=0, owed_cents=0)
+
+
+def test_outstanding_ignores_settled_debts():
+    from core.balances import outstanding_cents
+
+    debts = [debt(SAM, JACKSON, 334), debt(ALEX, JACKSON, 333, settled=True)]
+
+    assert outstanding_cents(debts) == 334

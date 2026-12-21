@@ -123,3 +123,21 @@ def test_undo_is_refused_after_settling(service, group, people):
 
     with pytest.raises(GroceryError, match="already settled"):
         service.undo_last_payment(group)
+
+
+def test_history_newest_first(service, group, people):
+    jackson, sam, _ = people
+    service.add_items(group, jackson, ["milk"], 1000, SplitRequest())
+    first = service.record_payment(group, payer=sam).trip
+    service.add_items(group, jackson, ["eggs"], 600, SplitRequest())
+    second = service.record_payment(group, payer=jackson).trip
+
+    report = service.history(group)
+
+    assert [trip.id for trip in report.trips] == [second.id, first.id]
+    assert service.history(group, limit=1).trips == (second,)
+
+
+def test_history_when_there_are_no_trips(service, group, people):
+    with pytest.raises(GroceryError, match="No trips yet"):
+        service.history(group)

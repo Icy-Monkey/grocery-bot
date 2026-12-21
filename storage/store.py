@@ -210,6 +210,13 @@ class Storage:
         ).fetchone()
         return self.get_trip(row["id"]) if row else None
 
+    def recent_trips(self, group_id: int, limit: int) -> list[Trip]:
+        """The group's latest trips, newest first."""
+        rows = self._connection.execute(
+            "SELECT id FROM trips WHERE group_id = ? ORDER BY id DESC LIMIT ?", (group_id, limit)
+        ).fetchall()
+        return [self.get_trip(row["id"]) for row in rows]
+
     def delete_trip(self, trip_id: int) -> None:
         """Undo a purchase: put its items back on the list and delete its debts."""
         with self._connection:

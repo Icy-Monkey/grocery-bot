@@ -1,4 +1,4 @@
-"""Paying for groceries: /paid, /trip, /undo-paid."""
+"""Paying for groceries: /paid, /trip, /history, /undo-paid."""
 
 import discord
 from discord import app_commands
@@ -26,6 +26,12 @@ def register(tree: app_commands.CommandTree, service: GroceryService) -> None:
     async def trip(interaction: discord.Interaction) -> None:
         group, _ = group_and_member(service, interaction)
         await send(interaction, formatting.trip_details(service.last_trip(group)))
+
+    @tree.command(name="history", description="Show recent trips and what's still owed for each")
+    @app_commands.guild_only()
+    async def history(interaction: discord.Interaction) -> None:
+        group, _ = group_and_member(service, interaction)
+        await send(interaction, formatting.history(service.history(group)))
 
     @tree.command(name="undo-paid", description="Undo the last /paid and put its items back on the list")
     @app_commands.guild_only()
