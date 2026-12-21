@@ -309,7 +309,7 @@ def repeated(items: Sequence[Item], shopping: ShoppingList) -> str:
     return (
         f"🔁 Put {len(items)} item{'s' if len(items) != 1 else ''} from the last trip back on the list: "
         f"{listed}. Prices are empty; `/price <item> last` reuses last time's price."
-    )
+    ) + _already_listed(items, shopping)
 
 
 def stats(report: StatsReport) -> str:

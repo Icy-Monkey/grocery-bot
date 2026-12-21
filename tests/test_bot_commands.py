@@ -454,3 +454,13 @@ def test_adding_something_already_listed_gives_a_heads_up(chat):
 
     several = chat.run("add", item="eggs, eggs")  # two new ones: no heads-up about each other
     assert "Already on the list" not in several.text
+
+
+def test_repeat_also_mentions_items_already_on_the_list(chat):
+    chat.run("join")
+    chat.run("add", item="milk", price="3")
+    chat.run("paid")
+    chat.run("add", item="milk")
+
+    reply = chat.run("repeat")
+    assert "Already on the list: **milk** `#2`" in reply.text
