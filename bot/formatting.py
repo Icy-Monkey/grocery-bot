@@ -2,6 +2,7 @@
 anything computed here was already computed by core/ or services/."""
 
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 
 from discord.utils import escape_markdown
 
@@ -30,6 +31,16 @@ def fit_message(text: str) -> str:
     if len(text) <= MAX_MESSAGE_LENGTH:
         return text
     return text[: MAX_MESSAGE_LENGTH - 2] + " …"
+
+
+def local_date(utc_text: str, style: str = "d") -> str:
+    """A Discord timestamp: each reader sees the date in their own timezone.
+    'd' is short (12/20/2026 in the US), 'D' is long (December 20, 2026)."""
+    try:
+        moment = datetime.fromisoformat(utc_text.replace("Z", "+00:00"))
+    except ValueError:
+        return utc_text[:10]
+    return f"<t:{int(moment.timestamp())}:{style}>"
 
 
 def name(person: Person) -> str:
@@ -153,7 +164,7 @@ def trip_details(report: TripReport) -> str:
     payer = _person(people, trip.paid_by)
     lines = [
         f"🧾 **Last trip:** {payer} paid **{format_cents(trip.total_cents)}** "
-        f"on {trip.created_at[:10]}"
+        f"on {local_date(trip.created_at, 'D')}"
     ]
     for item in trip.items:
         shares = ", ".join(
@@ -251,7 +262,7 @@ def history(report: HistoryReport) -> str:
         else:
             status = f"{format_cents(unpaid)} still owed"
         lines.append(
-            f"`{trip.created_at[:10]}` {_person(report.people, trip.paid_by)} paid "
+            f"{local_date(trip.created_at)} · {_person(report.people, trip.paid_by)} paid "
             f"**{format_cents(trip.total_cents)}** · {count} item{'s' if count != 1 else ''} · {status}"
         )
     lines.append("The latest trip in detail: `/trip`")

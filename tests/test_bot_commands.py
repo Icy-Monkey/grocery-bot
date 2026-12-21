@@ -432,3 +432,12 @@ def test_leave_as_only_for_pretend_roommates(chat, service):
     assert refused.text == "/leave-as only works on pretend roommates. Real members use /leave."
     assert refused.private
     assert make_bot(service, test_commands=False).tree.get_command("leave-as") is None
+
+
+def test_dates_are_discord_timestamps_so_everyone_sees_their_own_timezone():
+    from bot.formatting import local_date
+
+    # 2026-12-21 03:00 UTC is still the evening of the 20th in the US.
+    assert local_date("2026-12-21T03:00:00Z") == "<t:1797822000:d>"
+    assert local_date("2026-12-21T03:00:00Z", "D") == "<t:1797822000:D>"
+    assert local_date("not a date") == "not a date"  # unreadable: shown as-is (first 10 chars)

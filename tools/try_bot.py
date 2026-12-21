@@ -211,6 +211,11 @@ def convert(param: app_commands.Parameter, value: str) -> object:
 def show(text: str, color: bool) -> str:
     """Make Discord's **bold** and channel links readable in a terminal."""
     text = re.sub(r"<#\d+>", "#general", text)
+    text = re.sub(  # Discord shows <t:...> timestamps in the reader's timezone; show UTC here
+        r"<t:(\d+):[a-zA-Z]>",
+        lambda m: datetime.fromtimestamp(int(m.group(1)), timezone.utc).strftime("%Y-%m-%d"),
+        text,
+    )
     if color:
         return re.sub(r"\*\*(.+?)\*\*", "\033[1m\\1\033[0m", text)
     return text.replace("**", "")
