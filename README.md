@@ -51,6 +51,31 @@ fairly to the cent, and tracks who owes whom.
 - Error messages are only visible to you. Everything else is posted for the
   group to see. The bot never pings anyone.
 
+## Try it without Discord
+
+The playground runs the bot's real commands in your terminal, so you can try
+everything before the bot is online (no token needed):
+
+```bash
+source venv/bin/activate
+python3 -m tools.try_bot --fresh
+```
+
+```
+Jackson> /join
+Jackson> /add milk price:3.99
+Jackson> :as Sam
+Sam> /join
+Sam> /paid
+```
+
+Type commands as in Discord. Text right after the command fills its first
+option (`/add milk` = `/add item:milk`), and other options use `name:value`.
+`:as <name>` switches person, `:tick <time>` posts weekly check-ins due at that
+time, `:help` lists the rest. Without `--fresh` it keeps `playground.db`
+between runs. Point it at a copy of the real database with `--db` to
+reproduce a bug.
+
 ## Setup
 
 You need Python 3.10 or newer and a Discord server where you can add bots.
