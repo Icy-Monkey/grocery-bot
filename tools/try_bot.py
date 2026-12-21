@@ -98,7 +98,8 @@ class Playground:
         if not words:
             raise InputError("Type a command after the /, e.g. /help.")
         command, used = self.find_command(words)
-        rest = line[1:].split(None, used)[used] if len(line[1:].split(None, used)) > used else ""
+        parts = line[1:].split(None, used)  # e.g. ["reminders", "on", "day:sunday hour:18"]
+        rest = parts[used] if len(parts) > used else ""
         params = {param.name: param for param in command.parameters}
 
         values: dict[str, str] = {}
