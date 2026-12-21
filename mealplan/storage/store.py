@@ -55,6 +55,8 @@ class Storage:
         return cursor.rowcount > 0
 
     def get_recipe(self, recipe_id: int) -> Recipe | None:
+        if not 0 < recipe_id < 2**63:  # SQLite integers stop there; bigger can't exist (and would crash)
+            return None
         recipes = self._load_recipes("WHERE id = ?", (recipe_id,))
         return recipes[0] if recipes else None
 

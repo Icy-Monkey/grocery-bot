@@ -101,6 +101,9 @@ def test_plan_problems(planner):
         planner.plan_meal("2026-12-21", "")
     with pytest.raises(MealPlanError, match="no recipe"):
         planner.plan_meal("2026-12-21", "999")
+    for odd in ["99999999999999999999", "٣", "1.0", "-1", " "]:  # found by the fuzz test: huge ids crashed SQLite
+        with pytest.raises(MealPlanError):
+            planner.plan_meal("2026-12-21", odd)
     with pytest.raises(MealPlanError, match="isn't on the plan"):
         planner.remove_meal(12345)
 
@@ -117,3 +120,14 @@ def test_pantry(planner):
     planner.remove_from_pantry("olive oil")
     with pytest.raises(MealPlanError, match="isn't in the pantry"):
         planner.remove_from_pantry("olive oil")
+
+
+def test_invisible_control_characters_are_removed(planner):
+    # SQLite's length() stops at a NUL character, so "\x00" looked empty to the database
+    # and crashed the save. Found by the fuzz test.
+    recipe_id = planner.save_recipe(RecipeForm(name="Toa\x00st\x1b", servings="2", ingredients="2 slices\x00 bread\n\x00"))
+    recipe = planner.recipe(recipe_id)
+    assert (recipe.name, recipe.ingredient_lines) == ("Toast", ("2 slices bread",))
+    with pytest.raises(MealPlanError, match="Give the recipe a name"):
+        planner.save_recipe(RecipeForm(name="\x00", servings="2"))
+    assert planner.add_to_pantry("ri\x00ce") == "rice"

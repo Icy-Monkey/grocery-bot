@@ -28,6 +28,11 @@ def test_recipe_round_trip(storage):
     assert recipe.ingredient_lines == ("1 1/2 cups flour", "2 eggs")  # order kept
 
 
+def test_ids_too_big_for_sqlite_are_simply_not_found(storage):
+    assert storage.get_recipe(2**63) is None
+    assert storage.get_recipe(99999999999999999999) is None
+
+
 def test_update_replaces_the_lines(storage):
     recipe_id = storage.add_recipe("Toast", 1, ["1 slice bread", "butter"], "", "")
     assert storage.update_recipe(recipe_id, "Better toast", 2, ["2 slices bread"], "Toast it.", "")

@@ -4,7 +4,9 @@ Methods take what the person typed (strings from a form) and either do the
 job or raise MealPlanError with a message to show them. No HTML, no SQL here.
 """
 
-from dataclasses import dataclass
+import re
+import unicodedata
+from dataclasses import dataclass, fields, replace
 from datetime import date, timedelta
 
 from mealplan.core.errors import MealPlanError
@@ -96,6 +98,8 @@ class Planner:
 
     def save_recipe(self, form: RecipeForm, recipe_id: int | None = None) -> int:
         """Create a recipe (or update one) from the form. Returns its id."""
+        # Every field, so a field added later (like tags) is cleaned too, never dropped.
+        form = replace(form, **{field.name: _visible(getattr(form, field.name)) for field in fields(form)})
         name = " ".join(form.name.split())
         if not name:
             raise MealPlanError("Give the recipe a name.")
@@ -129,7 +133,7 @@ class Planner:
 
     def draft_from_text(self, text: str) -> RecipeForm:
         """Pasted recipe text -> a filled-in form to check before saving."""
-        draft = parse_recipe_text(_clean_text(text))
+        draft = parse_recipe_text(_clean_text(_visible(text)))
         return RecipeForm(
             name=draft.name,
             servings=str(draft.servings or 4),
@@ -160,11 +164,10 @@ class Planner:
     def plan_meal(self, day_text: str, recipe_id_text: str, servings_text: str = "") -> date:
         """Put a recipe on a day. Blank servings means the recipe's own. Returns the day."""
         day = parse_day(day_text)
-        try:
-            recipe_id = int(recipe_id_text)
-        except ValueError:
-            raise MealPlanError("Pick a recipe to plan.") from None
-        recipe = self.recipe(recipe_id)
+        # 1 to 9 plain digits: int() alone would accept '٣' or a number too big for SQLite.
+        if not re.fullmatch(r"[0-9]{1,9}", recipe_id_text.strip()):
+            raise MealPlanError("Pick a recipe to plan.")
+        recipe = self.recipe(int(recipe_id_text))
         servings = parse_servings(servings_text) if servings_text.strip() else recipe.servings
         self._storage.plan_meal(day, recipe.id, servings)
         return day
@@ -194,7 +197,7 @@ class Planner:
         return self._storage.pantry()
 
     def add_to_pantry(self, name: str) -> str:
-        name = " ".join(name.split()).lower()
+        name = " ".join(_visible(name).split()).lower()
         if not name:
             raise MealPlanError("Type something you always have, like olive oil.")
         if len(name) > MAX_PANTRY_NAME:
@@ -228,6 +231,12 @@ def parse_day(text: str) -> date:
         # Year 1 or 9999 would crash "previous week"/"next week" (dates stop at those years).
         raise MealPlanError(f"Pick a date between {FIRST_YEAR} and {LAST_YEAR}.")
     return day
+
+
+def _visible(text: str) -> str:
+    """Remove invisible control characters (NUL, escape, ...) but keep line breaks and tabs.
+    They never belong in a recipe, and SQLite's length() stops counting at a NUL."""
+    return "".join(c for c in text if c in "\n\r\t" or unicodedata.category(c) != "Cc")
 
 
 def _clean_text(text: str) -> str:
