@@ -25,9 +25,11 @@ fairly to the cent, and tracks who owes whom.
 | `/split <item> <who>` | Change who shares an item |
 | `/paid [by]` | Record that you (or `by:Sam`) bought everything on the list. Shows who owes what and starts a fresh list. Refuses if an item has no price |
 | `/trip` | Show the breakdown of the last purchase |
+| `/history` | Recent trips, newest first, and what's still owed for each |
 | `/undo-paid` | Undo the last `/paid` (only if none of its debts were settled) |
-| `/balance` | Who owes whom across all trips, netted per pair |
+| `/balance` | Who owes whom across all trips, netted per pair, plus your own totals |
 | `/settle <person>` | Mark everything between you and someone as paid back |
+| `/leave` | Leave the group (once you're settled up). `/join` brings you back |
 | `/help` | Show all commands (only you see it) |
 | `/join-as <name>` | Test mode only: add a pretend roommate |
 
@@ -82,6 +84,9 @@ the Discord app makes them show up sooner. Press `Ctrl+C` to stop the bot.
 Data is saved in the file named by `DATABASE_PATH` (default `grocery.db`) and
 survives restarts. Delete that file to start over.
 
+Each start also saves a copy in `backups/` (the newest 10 are kept). To restore
+one, stop the bot, copy it over `grocery.db`, and start the bot again.
+
 ### Testing alone
 
 Set `ENABLE_TEST_COMMANDS=true` in `.env` and restart the bot. That turns on
@@ -105,6 +110,8 @@ roommate pay. Set it back to `false` for real use and the command disappears.
 | `DISCORD_TOKEN` | Your bot's token (required, secret) | none |
 | `DATABASE_PATH` | Where the SQLite database file is saved | `grocery.db` |
 | `ENABLE_TEST_COMMANDS` | `true` turns on `/join-as` | `false` |
+| `BACKUP_DIR` | Where a copy of the database is saved at every start | `backups` |
+| `BACKUP_KEEP` | How many backups to keep (`0` turns them off) | `10` |
 
 ## How it's built
 
