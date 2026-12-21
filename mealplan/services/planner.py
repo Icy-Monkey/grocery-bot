@@ -98,8 +98,8 @@ class Planner:
 
     def save_recipe(self, form: RecipeForm, recipe_id: int | None = None) -> int:
         """Create a recipe (or update one) from the form. Returns its id."""
-        # Every field, so a field added later (like tags) is cleaned too, never dropped.
-        form = replace(form, **{field.name: _visible(getattr(form, field.name)) for field in fields(form)})
+        # Every text field, so one added later (like tags) is cleaned too, never dropped.
+        form = replace(form, **{f.name: _visible(v) for f in fields(form) if isinstance(v := getattr(form, f.name), str)})
         name = " ".join(form.name.split())
         if not name:
             raise MealPlanError("Give the recipe a name.")

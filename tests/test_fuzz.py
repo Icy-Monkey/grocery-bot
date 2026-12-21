@@ -21,8 +21,9 @@ JUNK = [
 ]
 PATHS = [
     "/", "/plan", "/plan/1/delete", "/plan/999/delete", "/recipes", "/recipes/new", "/recipes/paste", "/recipes/1",
-    "/recipes/2", "/recipes/1/edit", "/recipes/1/delete", "/recipes/x", "/shopping", "/pantry", "/pantry/delete",
-    "/health", "/nope", "//", "/recipes/1/",
+    "/recipes/2", "/recipes/1/edit", "/recipes/1/text", "/recipes/1/delete", "/recipes/x", "/shopping", "/pantry",
+    "/pantry/delete", "/health", "/nope", "//", "/recipes/1/",
+    "/plan/clear",  # roadmap task 3: once it exists, this test fuzzes it too
 ]
 FIELDS = ["csrf", "name", "servings", "ingredients", "steps", "source", "day", "recipe_id", "week", "text", "q"]
 

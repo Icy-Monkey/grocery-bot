@@ -74,6 +74,10 @@ recipe form, and `/recipes?tag=vegetarian` to filter.
 - Touches: `RecipeForm` gets `tags`, `Recipe` gets `tags`, storage reads and
   writes them in the same transaction as the recipe, the form gets a field.
 - Hint: `ON DELETE CASCADE`, and a `PRIMARY KEY (recipe_id, tag)`.
+- Bonus: **Share as text** doesn't include tags yet. Add a `Tags: dinner,
+  vegetarian` line to `recipe_to_text`, teach `parse_recipe_text` to read it,
+  and add tags to `random_form` in `tests/test_share_text.py`: that test then
+  checks your change on 300 random recipes.
 
 ## 6. Remember ticked items · medium · databases + forms
 
