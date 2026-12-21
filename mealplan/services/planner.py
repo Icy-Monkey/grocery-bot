@@ -1,6 +1,228 @@
-"""Use cases. (Filled in by the next step.)"""
+"""Use cases: one method per thing a person can do. Calls core/ and storage/.
+
+Methods take what the person typed (strings from a form) and either do the
+job or raise MealPlanError with a message to show them. No HTML, no SQL here.
+"""
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+from mealplan.core.errors import MealPlanError
+from mealplan.core.export import checklist, grocery_bot_commands
+from mealplan.core.ingredients import check_ingredient_lines
+from mealplan.core.models import PlannedMeal, Recipe
+from mealplan.core.recipe_text import parse_recipe_text
+from mealplan.core.scaling import MAX_SERVINGS, check_servings, scaled_lines
+from mealplan.core.shopping import ShoppingList, build_shopping_list
+from mealplan.core.weeks import week_days, week_label, week_start
+from mealplan.storage.store import Storage
+
+MAX_NAME = 100
+MAX_LINES = 100
+MAX_STEPS = 20_000
+MAX_SOURCE = 500
+MAX_PANTRY_NAME = 60
+
+
+@dataclass(frozen=True)
+class RecipeForm:
+    """The recipe form exactly as typed, so it can be shown again with an error."""
+
+    name: str = ""
+    servings: str = "4"
+    ingredients: str = ""  # one per line
+    steps: str = ""
+    source: str = ""
+
+    @classmethod
+    def from_recipe(cls, recipe: Recipe) -> "RecipeForm":
+        return cls(recipe.name, str(recipe.servings), "\n".join(recipe.ingredient_lines), recipe.steps, recipe.source)
+
+
+@dataclass(frozen=True)
+class ScaledRecipe:
+    recipe: Recipe
+    servings: int
+    lines: list[str]
+
+    @property
+    def is_scaled(self) -> bool:
+        return self.servings != self.recipe.servings
+
+
+@dataclass(frozen=True)
+class DayPlan:
+    day: date
+    meals: list[PlannedMeal]
+
+
+@dataclass(frozen=True)
+class WeekPlan:
+    start: date
+    label: str
+    days: list[DayPlan]
+    previous: date
+    next: date
+
+    @property
+    def meal_count(self) -> int:
+        return sum(len(day.meals) for day in self.days)
+
+
+@dataclass(frozen=True)
+class ShoppingReport:
+    start: date
+    label: str
+    shopping: ShoppingList
+    meal_count: int
+    bot_commands: list[str]  # '/add ...' lines for the grocery bot
+    checklist: str
 
 
 class Planner:
-    def __init__(self, storage) -> None:
+    def __init__(self, storage: Storage) -> None:
         self._storage = storage
+
+    # --- Recipes ---
+
+    def recipes(self, search: str = "") -> list[Recipe]:
+        return self._storage.list_recipes(search[:MAX_NAME])
+
+    def recipe(self, recipe_id: int) -> Recipe:
+        recipe = self._storage.get_recipe(recipe_id)
+        if recipe is None:
+            raise MealPlanError(f"There's no recipe #{recipe_id}. It may have been deleted.")
+        return recipe
+
+    def save_recipe(self, form: RecipeForm, recipe_id: int | None = None) -> int:
+        """Create a recipe (or update one) from the form. Returns its id."""
+        name = " ".join(form.name.split())
+        if not name:
+            raise MealPlanError("Give the recipe a name.")
+        if len(name) > MAX_NAME:
+            raise MealPlanError(f"Recipe names can be at most {MAX_NAME} characters.")
+        servings = parse_servings(form.servings)
+        lines = check_ingredient_lines(form.ingredients.splitlines())
+        if len(lines) > MAX_LINES:
+            raise MealPlanError(f"A recipe can have at most {MAX_LINES} ingredients.")
+        steps = _clean_text(form.steps)
+        if len(steps) > MAX_STEPS:
+            raise MealPlanError(f"Steps can be at most {MAX_STEPS:,} characters.")
+        source = " ".join(form.source.split())
+        if len(source) > MAX_SOURCE:
+            raise MealPlanError(f"The source can be at most {MAX_SOURCE} characters.")
+
+        if recipe_id is None:
+            return self._storage.add_recipe(name, servings, lines, steps, source)
+        if not self._storage.update_recipe(recipe_id, name, servings, lines, steps, source):
+            raise MealPlanError(f"There's no recipe #{recipe_id}. It may have been deleted.")
+        return recipe_id
+
+    def delete_recipe(self, recipe_id: int) -> str:
+        """Delete a recipe (and its planned meals). Returns its name for the message."""
+        recipe = self.recipe(recipe_id)
+        self._storage.delete_recipe(recipe_id)
+        return recipe.name
+
+    def times_planned(self, recipe_id: int) -> int:
+        return self._storage.times_planned(recipe_id)
+
+    def draft_from_text(self, text: str) -> RecipeForm:
+        """Pasted recipe text -> a filled-in form to check before saving."""
+        draft = parse_recipe_text(_clean_text(text))
+        return RecipeForm(
+            name=draft.name,
+            servings=str(draft.servings or 4),
+            ingredients="\n".join(draft.ingredient_lines),
+            steps=draft.steps,
+            source=draft.source,
+        )
+
+    def scaled(self, recipe_id: int, servings_text: str | None = None) -> ScaledRecipe:
+        recipe = self.recipe(recipe_id)
+        servings = parse_servings(servings_text) if servings_text else recipe.servings
+        return ScaledRecipe(recipe, servings, scaled_lines(recipe, servings))
+
+    # --- The weekly plan ---
+
+    def week(self, any_day: date) -> WeekPlan:
+        start = week_start(any_day)
+        days = week_days(start)
+        meals = self._storage.meals_between(days[0], days[-1])
+        return WeekPlan(
+            start=start,
+            label=week_label(start),
+            days=[DayPlan(day, [meal for meal in meals if meal.day == day]) for day in days],
+            previous=start - timedelta(weeks=1),
+            next=start + timedelta(weeks=1),
+        )
+
+    def plan_meal(self, day_text: str, recipe_id_text: str, servings_text: str = "") -> date:
+        """Put a recipe on a day. Blank servings means the recipe's own. Returns the day."""
+        day = parse_day(day_text)
+        try:
+            recipe_id = int(recipe_id_text)
+        except ValueError:
+            raise MealPlanError("Pick a recipe to plan.") from None
+        recipe = self.recipe(recipe_id)
+        servings = parse_servings(servings_text) if servings_text.strip() else recipe.servings
+        self._storage.plan_meal(day, recipe.id, servings)
+        return day
+
+    def remove_meal(self, meal_id: int) -> None:
+        if not self._storage.remove_meal(meal_id):
+            raise MealPlanError("That meal isn't on the plan anymore.")
+
+    # --- Shopping ---
+
+    def shopping_list(self, any_day: date) -> ShoppingReport:
+        week = self.week(any_day)
+        meals = [meal for day in week.days for meal in day.meals]
+        shopping = build_shopping_list(meals, pantry=self._storage.pantry())
+        return ShoppingReport(
+            start=week.start,
+            label=week.label,
+            shopping=shopping,
+            meal_count=len(meals),
+            bot_commands=grocery_bot_commands(shopping.to_buy),
+            checklist=checklist(shopping.to_buy),
+        )
+
+    # --- Pantry ---
+
+    def pantry(self) -> list[str]:
+        return self._storage.pantry()
+
+    def add_to_pantry(self, name: str) -> str:
+        name = " ".join(name.split()).lower()
+        if not name:
+            raise MealPlanError("Type something you always have, like olive oil.")
+        if len(name) > MAX_PANTRY_NAME:
+            raise MealPlanError(f"Pantry items can be at most {MAX_PANTRY_NAME} characters.")
+        if not self._storage.add_to_pantry(name):
+            raise MealPlanError(f"{name} is already in the pantry.")
+        return name
+
+    def remove_from_pantry(self, name: str) -> None:
+        if not self._storage.remove_from_pantry(name):
+            raise MealPlanError(f"{name} isn't in the pantry.")
+
+
+def parse_servings(text: str) -> int:
+    try:
+        servings = int(text.strip())
+    except (ValueError, AttributeError):
+        raise MealPlanError(f"Servings must be a whole number from 1 to {MAX_SERVINGS}.") from None
+    return check_servings(servings)
+
+
+def parse_day(text: str) -> date:
+    try:
+        return date.fromisoformat(text.strip())
+    except ValueError:
+        raise MealPlanError("That isn't a date I understand. Use the form's date picker.") from None
+
+
+def _clean_text(text: str) -> str:
+    """Browsers send line breaks as \\r\\n; keep plain \\n, and no trailing spaces."""
+    return "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")).strip()
