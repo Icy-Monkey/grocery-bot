@@ -142,4 +142,6 @@ owe Sam **$3.34**, Alex owes Sam **$3.33**.
 | 11.6 | Stop the bot before the hour, start it again after | The post still arrives once (catch-up) |
 | 11.7 | `/reminders on` with `timezone:Moon/Base` | Private: `'Moon/Base' isn't a timezone I know...` |
 | 11.8 | `/reminders off`, then `/reminders off` again | `...off...`, then private `Weekly reminders are already off.` |
+| 11.9 | After a `/paid`, run `/trip` and `/history` | Dates show as normal dates in your timezone (not `<t:...>` text) |
+| 11.10 | `/add milk` twice | Second reply ends with `Already on the list: milk #1 ...` |
 
