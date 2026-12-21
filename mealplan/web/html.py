@@ -124,7 +124,18 @@ def csrf_field(token: str) -> str:
     return f'<input type="hidden" name="csrf" value="{e(token)}">'
 
 
-def post_button(action: str, label: str, token: str, hidden: dict[str, str] | None = None, css: str = "link") -> str:
-    """A one-button form, for actions that change data (they must be POST, never a plain link)."""
+def post_button(
+    action: str, label: str, token: str, hidden: dict[str, str] | None = None, css: str = "link", spoken: str = ""
+) -> str:
+    """A one-button form, for actions that change data (they must be POST, never a plain link).
+
+    `spoken` is the full name a screen reader says, when the short label needs
+    context: a list of "remove" buttons becomes "Remove salt", "Remove water".
+    It should start with the label, so voice control ("click remove") works.
+    """
     fields = "".join(f'<input type="hidden" name="{e(k)}" value="{e(v)}">' for k, v in (hidden or {}).items())
-    return f'<form method="post" action="{e(action)}">{csrf_field(token)}{fields}<button class="{e(css)}">{e(label)}</button></form>'
+    name = f' aria-label="{e(spoken)}"' if spoken else ""
+    return (
+        f'<form method="post" action="{e(action)}">{csrf_field(token)}{fields}'
+        f'<button class="{e(css)}"{name}>{e(label)}</button></form>'
+    )

@@ -74,8 +74,18 @@ none). By default it only listens on this computer (127.0.0.1). Details:
 ## Tests
 
 ```bash
-pytest            # about 640 tests (400 of them random plans), under a second
+pytest            # about 975 tests, under two seconds
 ```
+
+Most are ordinary examples. A few kinds are worth knowing about:
+
+| File | Kind | What it checks |
+|---|---|---|
+| `test_shopping_properties.py` | property test, 400 random weeks | the list never buys too little, or rounds up too far |
+| `test_share_text.py` | property test, 300 random recipes | Share as text, then paste: the same recipe comes back |
+| `test_fuzz.py` | fuzz test, 7,500 random requests | no request crashes the app (it found two real crashes) |
+| `test_accessibility.py` | every page, read like a browser | labels, unique ids, buttons a screen reader can tell apart |
+| `test_architecture.py` | reads the source code | the layers only import what they're allowed to |
 
 ## Next
 

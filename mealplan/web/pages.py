@@ -46,7 +46,11 @@ def _day_card(day: date, meals, recipes: list[Recipe], week_start: date, today: 
     items = "".join(
         f'<li><span><a href="/recipes/{meal.recipe.id}?servings={meal.servings}">{e(meal.recipe.name)}</a>'
         f' <span class="muted small nowrap">for {meal.servings}</span></span>'
-        f'{post_button(f"/plan/{meal.id}/delete", "remove", token, {"week": week_start.isoformat()})}</li>'
+        + post_button(
+            f"/plan/{meal.id}/delete", "remove", token, {"week": week_start.isoformat()},
+            spoken=f"Remove {meal.recipe.name} (for {meal.servings}) from {day:%A}",
+        )
+        + "</li>"
         for meal in meals
     )
     add_form = ""
@@ -59,7 +63,7 @@ def _day_card(day: date, meals, recipes: list[Recipe], week_start: date, today: 
             f'<select id="r-{day}" name="recipe_id" required><option value="">Choose a recipe…</option>{options}</select>'
             '<div class="row">'
             f'<input id="s-{day}" type="number" name="servings" min="1" max="100" placeholder="servings" aria-label="Servings (blank: the recipe\'s own)">'
-            '<button class="secondary shrink">Add</button></div></form>'
+            f'<button class="secondary shrink" aria-label="Add to {day:%A}">Add</button></div></form>'
         )
     badge = '<span class="badge">today</span>' if day == today else ""
     empty = '<p class="muted small">Nothing planned.</p>' if not meals else ""
@@ -269,7 +273,7 @@ def _check_item(line) -> str:
 
 def pantry_page(items: list[str], token: str, notice: str = "", error: str = "", typed: str = "") -> str:
     rows = "".join(
-        f'<li class="row"><span>{e(item)}</span><span class="shrink">{post_button("/pantry/delete", "remove", token, {"name": item})}</span></li>'
+        f'<li class="row"><span>{e(item)}</span><span class="shrink">{post_button("/pantry/delete", "remove", token, {"name": item}, spoken=f"Remove {item}")}</span></li>'
         for item in items
     ) or '<li class="muted">Nothing yet.</li>'
     body = (
