@@ -37,3 +37,26 @@ def test_load_settings_rejects_missing_token(tmp_path):
 
     with pytest.raises(ValueError, match="DISCORD_TOKEN"):
         load_settings(env_file)
+
+
+def test_inline_comments_are_ignored_but_hashes_in_values_are_kept(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "DISCORD_TOKEN=abc#def  # my token\n"
+        "ENABLE_TEST_COMMANDS=true  # for testing alone\n"
+        'DATABASE_PATH="data # 1.db"\n'
+    )
+
+    settings = load_settings(env_file)
+
+    assert settings.discord_token == "abc#def"  # no space before #: part of the value
+    assert settings.enable_test_commands is True
+    assert settings.database_path == "data # 1.db"  # quoted: kept as written
+
+
+def test_bad_switch_value_names_the_setting(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("DISCORD_TOKEN=abc\nENABLE_TEST_COMMANDS=yes\n")
+
+    with pytest.raises(ValueError, match="ENABLE_TEST_COMMANDS in .env must be true or false"):
+        load_settings(env_file)

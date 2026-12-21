@@ -22,6 +22,7 @@ def parse_env_file(path: Path) -> dict[str, str]:
 
     Skips blank lines and lines starting with #. Splits at the first = only,
     so a value may itself contain =. Removes matching quotes around a value.
+    An unquoted value may end with a comment: KEY=value  # note
     """
     values: dict[str, str] = {}
     for line_number, raw_line in enumerate(path.read_text().splitlines(), start=1):
@@ -31,7 +32,10 @@ def parse_env_file(path: Path) -> dict[str, str]:
         if "=" not in line:
             raise ValueError(f"{path}, line {line_number}: expected KEY=value, got {line!r}")
         key, value = line.split("=", 1)
-        values[key.strip()] = _strip_quotes(value.strip())
+        value = value.strip()
+        if value[:1] not in ("'", '"'):
+            value = value.split(" #", 1)[0].rstrip()  # drop an inline comment
+        values[key.strip()] = _strip_quotes(value)
     return values
 
 
@@ -50,7 +54,9 @@ def load_settings(env_path: Path = Path(".env")) -> Settings:
     return Settings(
         discord_token=token,
         database_path=values.get("DATABASE_PATH", "grocery.db"),
-        enable_test_commands=_parse_bool(values.get("ENABLE_TEST_COMMANDS", "false")),
+        enable_test_commands=_parse_bool(
+            "ENABLE_TEST_COMMANDS", values.get("ENABLE_TEST_COMMANDS", "false")
+        ),
     )
 
 
@@ -61,11 +67,11 @@ def _strip_quotes(value: str) -> str:
     return value
 
 
-def _parse_bool(value: str) -> bool:
+def _parse_bool(setting: str, value: str) -> bool:
     """Turn 'true'/'false' (any capitalization) into a bool. Reject anything else."""
     lowered = value.lower()
     if lowered == "true":
         return True
     if lowered == "false":
         return False
-    raise ValueError(f"Expected true or false, got {value!r}")
+    raise ValueError(f"{setting} in .env must be true or false, not {value!r}.")
