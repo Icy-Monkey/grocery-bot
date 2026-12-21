@@ -50,6 +50,12 @@ class JoinResult:
 
 
 @dataclass(frozen=True)
+class LeaveResult:
+    person: Person
+    removed_from: tuple[Item, ...]  # open items they no longer share
+
+
+@dataclass(frozen=True)
 class ShoppingList:
     items: tuple[Item, ...]
     people: dict[int, Person]  # everyone in the group, by id, in join order
@@ -111,10 +117,35 @@ class GroceryService:
         return person
 
     def join(self, group_id: int, discord_user_id: int, display_name: str) -> JoinResult:
-        if self._storage.find_person_by_discord_id(group_id, discord_user_id):
+        existing = self._storage.find_person_by_discord_id(group_id, discord_user_id, include_left=True)
+        if existing and not existing.has_left:
             raise GroceryError("You're already in the group.")
-        person = self._storage.add_person(group_id, display_name, discord_user_id)
+        if existing:  # they left before: bring back the same person
+            person = self._storage.rejoin(existing.id, display_name)
+        else:
+            person = self._storage.add_person(group_id, display_name, discord_user_id)
         return self._finish_join(group_id, person)
+
+    def leave(self, group_id: int, actor: Person) -> LeaveResult:
+        """Leave the group: only once settled up, and not while sole sharer of an item."""
+        if any(actor.id in (debt.debtor_id, debt.creditor_id)
+               for debt in self._storage.unsettled_debts(group_id)):
+            raise GroceryError(
+                "You still owe or are owed money. Settle up first: /balance shows who, "
+                "and /settle clears it once you've paid each other back."
+            )
+        shared = [item for item in self._storage.open_items(group_id) if actor.id in item.split_among]
+        only_mine = [item for item in shared if item.split_among == (actor.id,)]
+        if only_mine:
+            listed = ", ".join(item.name for item in only_mine)
+            raise GroceryError(
+                f"You're the only one sharing: {listed}. Take those off the list with /remove, "
+                "or give them to someone else with /split, then try again."
+            )
+        for item in shared:
+            self._storage.remove_from_split(item.id, actor.id)
+        self._storage.mark_left(actor.id)
+        return LeaveResult(person=actor, removed_from=tuple(shared))
 
     def join_as(self, group_id: int, name: str) -> JoinResult:
         """Add a pretend roommate (test mode only; the adapter decides if it's allowed)."""
@@ -251,7 +282,7 @@ class GroceryService:
         Bought items can't be changed any more, so this always matches the
         debts saved when the trip was created.
         """
-        people = {person.id: person for person in self._storage.list_people(group_id)}
+        people = {person.id: person for person in self._storage.list_people(group_id, include_left=True)}
         return TripReport(trip=trip, breakdown=calculate_trip(trip.items, trip.paid_by), people=people)
 
     def history(self, group_id: int, limit: int = 10) -> HistoryReport:
@@ -259,7 +290,7 @@ class GroceryService:
         trips = self._storage.recent_trips(group_id, limit)
         if not trips:
             raise GroceryError("No trips yet. After buying the groceries, run /paid.")
-        people = {person.id: person for person in self._storage.list_people(group_id)}
+        people = {person.id: person for person in self._storage.list_people(group_id, include_left=True)}
         return HistoryReport(trips=tuple(trips), people=people)
 
     # --- Balances ---
@@ -267,7 +298,7 @@ class GroceryService:
     def balances(self, group_id: int) -> BalanceReport:
         """Who owes whom across all unsettled trips, netted per pair."""
         balances = net_balances(self._storage.unsettled_debts(group_id))
-        people = {person.id: person for person in self._storage.list_people(group_id)}
+        people = {person.id: person for person in self._storage.list_people(group_id, include_left=True)}
         return BalanceReport(balances=tuple(balances), people=people)
 
     def settle(self, group_id: int, actor: Person, ref: PersonRef) -> SettleResult:

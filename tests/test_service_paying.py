@@ -141,3 +141,60 @@ def test_history_newest_first(service, group, people):
 def test_history_when_there_are_no_trips(service, group, people):
     with pytest.raises(GroceryError, match="No trips yet"):
         service.history(group)
+
+
+# --- Leaving ---
+
+
+def test_leave_removes_you_from_open_items(service, group, people):
+    jackson, sam, alex = people
+    service.add_items(group, jackson, ["milk"], None, SplitRequest())
+
+    result = service.leave(group, sam)
+
+    assert [item.name for item in result.removed_from] == ["milk"]
+    assert service.shopping_list(group).items[0].split_among == (jackson.id, alex.id)
+    assert [p.display_name for p in service.people(group)] == ["Jackson", "Alex"]
+
+
+def test_cannot_leave_while_owing_or_owed(service, group, people):
+    jackson, sam, _ = people
+    service.add_items(group, jackson, ["milk"], 900, SplitRequest())
+    service.record_payment(group, payer=sam)
+
+    with pytest.raises(GroceryError, match="Settle up first"):
+        service.leave(group, sam)  # Sam is owed money
+    with pytest.raises(GroceryError, match="Settle up first"):
+        service.leave(group, jackson)  # Jackson owes money
+
+    service.settle(group, jackson, PersonRef(name="Sam"))
+    service.leave(group, jackson)  # fine once settled
+
+
+def test_cannot_leave_as_the_only_sharer(service, group, people):
+    jackson, *_ = people
+    service.add_items(group, jackson, ["chips"], None, SplitRequest(everyone=False, include_me=True))
+
+    with pytest.raises(GroceryError, match="only one sharing: chips"):
+        service.leave(group, jackson)
+
+
+def test_rejoining_after_leaving(service, group, people):
+    jackson, *_ = people
+    service.leave(group, jackson)
+    service.add_items(group, service.people(group)[0], ["milk"], None, SplitRequest())
+
+    result = service.join(group, 1001, "Jackson")
+
+    assert result.person.id == jackson.id
+    assert [item.name for item in result.added_to] == ["milk"]
+
+
+def test_past_trips_still_name_people_who_left(service, group, people):
+    jackson, sam, _ = people
+    service.add_items(group, jackson, ["milk"], 900, SplitRequest())
+    service.record_payment(group, payer=sam)
+    service.settle(group, jackson, PersonRef(name="Sam"))
+    service.leave(group, jackson)
+
+    assert service.last_trip(group).people[jackson.id].display_name == "Jackson"
