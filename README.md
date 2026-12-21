@@ -33,6 +33,7 @@ fairly to the cent, and tracks who owes whom.
 | `/payback <person> <amount>` | Record that you paid someone back part of what you owe |
 | `/stats [period]` | Spending this month (or all time): who paid, each person's share, top items |
 | `/export` | Download every trip as a CSV spreadsheet (only you see it) |
+| `/reminders on <day> <hour> [timezone]` | Post a weekly check-in in this channel: the list and who owes whom. `/reminders off` stops it, `/reminders status` shows it |
 | `/leave` | Leave the group (once you're settled up). `/join` brings you back |
 | `/help` | Show all commands (only you see it) |
 | `/join-as <name>` | Test mode only: add a pretend roommate |

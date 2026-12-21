@@ -129,3 +129,17 @@ owe Sam **$3.34**, Alex owes Sam **$3.33**.
 | 10.7 | `/stats` and `/stats period:all` | Totals, who paid, each share, top items |
 | 10.8 | `/export` | A private message with `grocery-trips.csv`; opens in a spreadsheet |
 | 10.9 | `/leave-as name:Sam` (settled up) | `Sam left the group...` |
+
+## 11. Version 1.3 (branch `next/v1.3` only)
+
+| # | Do | Expect |
+|---|---|---|
+| 11.1 | `/reminders status` | Private: `Weekly check-ins are off...` |
+| 11.2 | `/reminders on`, pick today's day, the **next** hour, your timezone | `Weekly check-in is on: every ... in #channel` (a clickable channel link) |
+| 11.3 | Type `new` in the `timezone` box | Suggestions like `America/New_York` |
+| 11.4 | Wait until a few minutes after that hour | One `Weekly grocery check-in` post with the list (and balances if anyone owes) |
+| 11.5 | Wait 10 more minutes | No second post |
+| 11.6 | Stop the bot before the hour, start it again after | The post still arrives once (catch-up) |
+| 11.7 | `/reminders on` with `timezone:Moon/Base` | Private: `'Moon/Base' isn't a timezone I know...` |
+| 11.8 | `/reminders off`, then `/reminders off` again | `...off...`, then private `Weekly reminders are already off.` |
+

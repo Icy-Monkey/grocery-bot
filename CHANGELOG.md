@@ -2,6 +2,15 @@
 
 All notable changes to this project, newest first.
 
+## [Unreleased: v1.3] (branch `next/v1.3`)
+
+### Added
+- `/reminders on|off|status`: a weekly check-in post with the shopping list
+  and balances, at a chosen day, hour and timezone (migration 004).
+
+### Changed
+- `/help` lists subcommands by full name (`/reminders on`).
+
 ## [Unreleased: v1.2] (branch `next/v1.2`)
 
 ### Added
