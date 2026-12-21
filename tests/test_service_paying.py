@@ -338,3 +338,18 @@ def test_reminder_settings_are_checked(service, group, people):
         service.set_reminder(group, 1, "sunday", 18, "Nowhere/Land", now)
     with pytest.raises(GroceryError, match="already off"):
         service.stop_reminder(group)
+
+
+def test_one_unreadable_reminder_does_not_block_the_others(service, storage, caplog):
+    from datetime import datetime, timezone
+
+    turned_on = datetime(2026, 12, 20, 10, tzinfo=timezone.utc)
+    broken = service.group_for_server(1)
+    working = service.group_for_server(2)
+    # Saved directly, skipping the check: as if it came from a computer with other timezones.
+    storage.set_reminder(broken, 1, 6, 18, "Atlantis/Lost_City", "2026-12-20T10:00:00Z")
+    service.set_reminder(working, 2, "sunday", 18, "UTC", now=turned_on)
+
+    due = service.due_reminders(turned_on.replace(hour=18, minute=1))
+    assert [reminder.group_id for reminder in due] == [working]
+    assert "Skipping unreadable reminder" in caplog.text

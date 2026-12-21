@@ -1,5 +1,6 @@
 """The grocery service: every use case the bot offers, independent of Discord."""
 
+import logging
 from collections.abc import Sequence
 from datetime import date, datetime, timezone
 from dataclasses import dataclass, field, replace
@@ -22,6 +23,8 @@ RESERVED_NAMES = {"me", "everyone", "all", "you"}
 
 # --- Inputs: how a chat adapter describes what the user typed ---
 
+
+log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class PersonRef:
@@ -467,17 +470,28 @@ class GroceryService:
         return self._storage.get_reminder(group_id)
 
     def due_reminders(self, now: datetime) -> list[DueReminder]:
-        """Every group whose weekly check-in should be posted now."""
-        return [
-            DueReminder(
-                group_id=reminder.group_id,
-                channel_id=reminder.channel_id,
-                shopping=self.shopping_list(reminder.group_id),
-                balances=self.balances(reminder.group_id),
+        """Every group whose weekly check-in should be posted now.
+
+        A setting that can't be read (say, a timezone this computer doesn't know)
+        is skipped with a warning, so it never blocks other servers' check-ins.
+        """
+        due = []
+        for reminder in self._storage.all_reminders():
+            try:
+                if not is_due(reminder.schedule, now, reminder.last_sent):
+                    continue
+            except (KeyError, ValueError):  # ZoneInfoNotFoundError is a KeyError
+                log.warning("Skipping unreadable reminder for group %s: %s", reminder.group_id, reminder.schedule)
+                continue
+            due.append(
+                DueReminder(
+                    group_id=reminder.group_id,
+                    channel_id=reminder.channel_id,
+                    shopping=self.shopping_list(reminder.group_id),
+                    balances=self.balances(reminder.group_id),
+                )
             )
-            for reminder in self._storage.all_reminders()
-            if is_due(reminder.schedule, now, reminder.last_sent)
-        ]
+        return due
 
     def mark_reminder_sent(self, group_id: int, now: datetime) -> None:
         self._storage.mark_reminder_sent(group_id, _utc_text(now))
