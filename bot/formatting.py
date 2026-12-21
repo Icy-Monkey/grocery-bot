@@ -13,6 +13,7 @@ from services.grocery import (
     HistoryReport,
     JoinResult,
     LeaveResult,
+    PaybackResult,
     SettleResult,
     ShoppingList,
     TripReport,
@@ -245,3 +246,10 @@ def left(result: LeaveResult) -> str:
         item_names = ", ".join(f"**{item_name(item)}**" for item in result.removed_from)
         text += f" They're no longer part of the split for: {item_names}."
     return text + " They can come back any time with `/join`."
+
+
+def paid_back(result: PaybackResult, actor: Person) -> str:
+    text = f"💸 {name(actor)} paid {name(result.other)} back {format_cents(result.amount_cents)}."
+    if result.remaining is None:
+        return text + " You're all square now ✅"
+    return text + f" Still owed: **{format_cents(result.remaining.amount_cents)}**."

@@ -323,3 +323,29 @@ def test_leave_while_owing_is_refused_privately(chat):
 
     assert reply.text.startswith("You still owe or are owed money.")
     assert reply.private
+
+
+# --- Partial paybacks ---
+
+
+def test_payback_part_then_the_rest(chat):
+    _jackson_sam_alex_with_milk(chat)
+    chat.run("paid", by="Sam")  # Jackson owes Sam $3.34
+
+    assert chat.run("payback", person="Sam", amount="2").text == (
+        "💸 Jackson paid Sam back $2.00. Still owed: **$1.34**."
+    )
+    assert "• Jackson owes Sam **$1.34**" in chat.run("balance").text
+    assert chat.run("payback", person="Sam", amount="1.34").text == (
+        "💸 Jackson paid Sam back $1.34. You're all square now ✅"
+    )
+
+
+def test_payback_too_much_is_refused_privately(chat):
+    _jackson_sam_alex_with_milk(chat)
+    chat.run("paid", by="Sam")
+
+    reply = chat.run("payback", person="Sam", amount="50")
+
+    assert reply.text == "You only owe Sam $3.34. If you paid it all, use /settle Sam."
+    assert reply.private
