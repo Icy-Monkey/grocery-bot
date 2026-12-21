@@ -9,7 +9,7 @@ from core.errors import GroceryError
 from core.items import clean_item_name, find_item, priced_total, unpriced
 from core.money import format_cents
 from core.models import Item, Person, SplitType, Trip
-from core.reminders import DAYS, Reminder, ReminderSchedule, is_due, parse_timezone
+from core.reminders import DAYS, Reminder, is_due, parse_timezone
 from core.splitting import TripBreakdown, calculate_trip
 from core.stats import SpendingStats, spending_stats
 from storage.store import NewItem, Storage

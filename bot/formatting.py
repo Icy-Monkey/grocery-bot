@@ -8,8 +8,10 @@ from discord.utils import escape_markdown
 from core.balances import PersonTotals, outstanding_cents, totals_for
 from core.models import Item, Person, SplitType
 from core.money import format_cents
+from core.reminders import DAYS, Reminder
 from services.grocery import (
     BalanceReport,
+    DueReminder,
     HistoryReport,
     JoinResult,
     LeaveResult,
@@ -292,3 +294,45 @@ def stats(report: StatsReport) -> str:
         "**Top items:** " + " · ".join(f"{escape_markdown(n)} {format_cents(c)}" for n, c in figures.top_items),
     ]
     return "\n".join(lines)
+
+
+# --- Weekly reminders ---
+
+
+def hour_text(hour: int) -> str:
+    """18 -> '6pm', 0 -> '12am'."""
+    suffix = "am" if hour < 12 else "pm"
+    return f"{hour % 12 or 12}{suffix}"
+
+
+def reminder_schedule(reminder: Reminder) -> str:
+    day = DAYS[reminder.schedule.weekday].capitalize()
+    return f"every **{day} at {hour_text(reminder.schedule.hour)}** ({reminder.schedule.timezone}) in <#{reminder.channel_id}>"
+
+
+def reminder_on(reminder: Reminder) -> str:
+    return (
+        f"🔔 Weekly check-in is on: {reminder_schedule(reminder)}. "
+        "I'll post the shopping list and who owes whom. Turn it off with `/reminders off`."
+    )
+
+
+def reminder_status(reminder: Reminder | None) -> str:
+    if reminder is None:
+        return "🔕 Weekly check-ins are off. Turn them on with `/reminders on`."
+    return f"🔔 Weekly check-in: {reminder_schedule(reminder)}. Change it with `/reminders on`, or `/reminders off`."
+
+
+def reminder_off() -> str:
+    return "🔕 Weekly check-ins are off. Turn them back on any time with `/reminders on`."
+
+
+def weekly_reminder(due: DueReminder) -> str:
+    parts = ["🗓️ **Weekly grocery check-in**"]
+    if due.shopping.items:
+        parts.append(shopping_list(due.shopping))
+    else:
+        parts.append("The list is empty. Add what you need with `/add`.")
+    if due.balances.balances:
+        parts.append(balances(due.balances))
+    return "\n\n".join(parts)
