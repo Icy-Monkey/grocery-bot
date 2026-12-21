@@ -10,13 +10,20 @@ from services.grocery import GroceryService
 MAX_CHOICES = 25  # Discord shows at most 25 autocomplete suggestions
 
 
-async def send(interaction: discord.Interaction, text: str, *, private: bool = False) -> None:
+async def send(
+    interaction: discord.Interaction,
+    text: str,
+    *,
+    private: bool = False,
+    file: discord.File | None = None,
+) -> None:
     """Reply to a command. Private replies are only visible to the person who ran it."""
     text = fit_message(text)
+    extra = {"file": file} if file else {}
     if interaction.response.is_done():
-        await interaction.followup.send(text, ephemeral=private)
+        await interaction.followup.send(text, ephemeral=private, **extra)
     else:
-        await interaction.response.send_message(text, ephemeral=private)
+        await interaction.response.send_message(text, ephemeral=private, **extra)
 
 
 def group_id(service: GroceryService, interaction: discord.Interaction) -> int:

@@ -378,3 +378,41 @@ def test_repeat_command(chat):
 
     assert reply.text.startswith("🔁 Put 2 items from the last trip back on the list: **milk**, **eggs**.")
     assert "last time $3.00" in chat.run("list").text
+
+
+# --- Stats and export ---
+
+
+def test_stats_command(chat):
+    _jackson_sam_alex_with_milk(chat)
+    chat.run("paid", by="Sam")
+
+    lines = chat.run("stats", period="all").text.splitlines()
+
+    assert lines[0] == "📊 **Spending all time:** $10.00 over 1 trip"
+    assert lines[1] == "**Paid at the store:** Sam $10.00"
+    assert lines[2] == "**Each person's share:** Jackson $3.34 · Sam $3.33 · Alex $3.33"
+    assert lines[3] == "**Top items:** milk $10.00"
+
+
+def test_stats_with_nothing_yet(chat):
+    chat.run("join")
+    assert chat.run("stats", period="all").text == "📊 No trips yet."
+
+
+def test_export_sends_a_csv_privately(chat):
+    import csv
+    import io
+
+    _jackson_sam_alex_with_milk(chat)
+    chat.run("paid", by="Sam")
+
+    reply = chat.run("export")
+
+    assert reply.private
+    assert reply.file.filename == "grocery-trips.csv"
+    rows = list(csv.DictReader(io.StringIO(reply.file.fp.read().decode("utf-8"))))
+    assert [(row["person"], row["share"]) for row in rows] == [
+        ("Jackson", "3.34"), ("Sam", "3.33"), ("Alex", "3.33")
+    ]
+    assert {row["paid_by"] for row in rows} == {"Sam"}

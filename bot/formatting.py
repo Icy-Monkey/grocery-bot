@@ -15,6 +15,7 @@ from services.grocery import (
     LeaveResult,
     PaybackResult,
     SettleResult,
+    StatsReport,
     ShoppingList,
     TripReport,
 )
@@ -272,3 +273,22 @@ def repeated(items: Sequence[Item], shopping: ShoppingList) -> str:
         f"🔁 Put {len(items)} item{'s' if len(items) != 1 else ''} from the last trip back on the list: "
         f"{listed}. Prices are empty; `/price <item> last` reuses last time's price."
     )
+
+
+def stats(report: StatsReport) -> str:
+    period = f"since {report.since:%B} {report.since.day}" if report.since else "all time"
+    figures = report.stats
+    if figures.trip_count == 0:
+        return f"📊 No trips since {report.since:%B} {report.since.day}." if report.since else "📊 No trips yet."
+
+    def by_person(amounts: Mapping[int, int]) -> str:
+        return " · ".join(f"{_person(report.people, person)} {format_cents(cents)}" for person, cents in amounts.items())
+
+    lines = [
+        f"📊 **Spending {period}:** {format_cents(figures.total_cents)} over "
+        f"{figures.trip_count} trip{'s' if figures.trip_count != 1 else ''}",
+        f"**Paid at the store:** {by_person(figures.paid_by)}",
+        f"**Each person's share:** {by_person(figures.shares)}",
+        "**Top items:** " + " · ".join(f"{escape_markdown(n)} {format_cents(c)}" for n, c in figures.top_items),
+    ]
+    return "\n".join(lines)
