@@ -47,3 +47,9 @@ def test_parse_rejects_huge_amounts():
 )
 def test_format_cents(cents, text):
     assert format_cents(cents) == text
+
+
+@pytest.mark.parametrize("typed", ["1,23", "4,29", "1,2345", ",99"])
+def test_commas_only_work_as_thousands_separators(typed):
+    with pytest.raises(GroceryError, match="Use a dot for cents"):
+        parse_cents(typed)

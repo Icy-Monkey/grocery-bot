@@ -9,7 +9,10 @@ from core.errors import GroceryError
 
 MAX_CENTS = 100_000_00  # $100,000: anything bigger is almost certainly a typo
 
-# Optional $, then dollars, then optionally a dot and 1-2 cent digits.
+# Commas are only allowed as thousands separators: 1,234 or 12,345.67
+_THOUSANDS = re.compile(r"\$?\d{1,3}(,\d{3})+(\.\d{0,2})?")
+
+# Optional $, then dollars, then optionally a dot and up to 2 cent digits.
 # The lookahead (?=...) makes sure there's at least one digit somewhere.
 _AMOUNT = re.compile(r"\$?(?=\.?\d)(\d*)(?:\.(\d{0,2}))?")
 
@@ -20,7 +23,11 @@ def parse_cents(text: str) -> int:
     Raises GroceryError for anything that isn't a valid, positive amount.
     """
     # Allow "$ 4.29" and "1,234.56", but never join digits: "4 29" stays invalid.
-    cleaned = re.sub(r"^\$\s+", "$", text.strip()).replace(",", "")
+    cleaned = re.sub(r"^\$\s+", "$", text.strip())
+    if "," in cleaned:
+        if not _THOUSANDS.fullmatch(cleaned):
+            raise GroceryError(f"'{text}' isn't a price I understand. Use a dot for cents, like 4.29.")
+        cleaned = cleaned.replace(",", "")
     match = _AMOUNT.fullmatch(cleaned)
     if not match:
         raise GroceryError(f"'{text}' isn't a price I understand. Try something like 4.29 or $4.29.")
