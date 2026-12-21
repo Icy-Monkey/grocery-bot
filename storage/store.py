@@ -58,27 +58,52 @@ class Storage:
             )
         return Person(id=cursor.lastrowid, display_name=display_name, discord_user_id=discord_user_id)
 
-    def find_person_by_discord_id(self, group_id: int, discord_user_id: int) -> Person | None:
+    def find_person_by_discord_id(
+        self, group_id: int, discord_user_id: int, include_left: bool = False
+    ) -> Person | None:
         row = self._connection.execute(
-            "SELECT * FROM people WHERE group_id = ? AND discord_user_id = ?",
+            "SELECT * FROM people WHERE group_id = ? AND discord_user_id = ?"
+            + ("" if include_left else " AND left_at IS NULL"),
             (group_id, discord_user_id),
         ).fetchone()
         return _to_person(row) if row else None
 
     def find_person_by_name(self, group_id: int, display_name: str) -> Person | None:
-        """Find someone by name, ignoring upper/lower case."""
+        """Find a current member by name, ignoring upper/lower case."""
         row = self._connection.execute(
-            "SELECT * FROM people WHERE group_id = ? AND display_name = ? COLLATE NOCASE",
+            "SELECT * FROM people WHERE group_id = ? AND display_name = ? COLLATE NOCASE"
+            " AND left_at IS NULL",
             (group_id, display_name),
         ).fetchone()
         return _to_person(row) if row else None
 
-    def list_people(self, group_id: int) -> list[Person]:
-        """Everyone in the group, in the order they joined."""
+    def list_people(self, group_id: int, include_left: bool = False) -> list[Person]:
+        """Current members (or everyone who was ever a member), in the order they joined."""
         rows = self._connection.execute(
-            "SELECT * FROM people WHERE group_id = ? ORDER BY id", (group_id,)
+            "SELECT * FROM people WHERE group_id = ?"
+            + ("" if include_left else " AND left_at IS NULL")
+            + " ORDER BY id",
+            (group_id,),
         ).fetchall()
         return [_to_person(row) for row in rows]
+
+    def mark_left(self, person_id: int) -> None:
+        """Record that someone left. Their row stays for past trips and debts."""
+        with self._connection:
+            self._connection.execute(
+                "UPDATE people SET left_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
+                (person_id,),
+            )
+
+    def rejoin(self, person_id: int, display_name: str) -> Person:
+        """Bring back someone who left, with their current name."""
+        with self._connection:
+            self._connection.execute(
+                "UPDATE people SET left_at = NULL, display_name = ? WHERE id = ?",
+                (display_name, person_id),
+            )
+        row = self._connection.execute("SELECT * FROM people WHERE id = ?", (person_id,)).fetchone()
+        return _to_person(row)
 
     # --- Items ---
 
@@ -302,4 +327,5 @@ def _to_person(row: sqlite3.Row) -> Person:
         id=row["id"],
         display_name=row["display_name"],
         discord_user_id=row["discord_user_id"],
+        has_left=row["left_at"] is not None,
     )

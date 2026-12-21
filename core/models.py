@@ -11,6 +11,7 @@ class Person:
     id: int
     display_name: str
     discord_user_id: int | None  # None for pretend people added with /join-as
+    has_left: bool = False  # True after /leave; kept so past trips still show their name
 
     @property
     def is_pretend(self) -> bool:

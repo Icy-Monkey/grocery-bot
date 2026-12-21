@@ -5,11 +5,12 @@ import sqlite3
 import pytest
 
 from core.models import SplitType
-from storage.database import connect, migrate, schema_version
+from storage.database import MIGRATIONS_DIR, connect, migrate, schema_version
 from storage.store import Storage
 
 GUILD_ID = 111222333444555666  # a made-up Discord server ID
 USER_ID = 999888777666555444  # a made-up Discord user ID
+LATEST = max(int(path.name.split("_")[0]) for path in MIGRATIONS_DIR.glob("*.sql"))
 
 
 # --- Migrations ---
@@ -24,7 +25,7 @@ def test_migrate_creates_all_tables(db_path):
         for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
     }
     assert {"groups", "people", "items", "item_splits", "trips", "debts"} <= tables
-    assert schema_version(connection) == 1
+    assert schema_version(connection) == LATEST
 
 
 def test_migrate_twice_changes_nothing(db_path):
@@ -32,7 +33,31 @@ def test_migrate_twice_changes_nothing(db_path):
     migrate(connection)
     migrate(connection)  # would crash with "table already exists" if it reran 001
 
-    assert schema_version(connection) == 1
+    assert schema_version(connection) == LATEST
+
+
+def test_upgrading_an_old_database_keeps_its_data(db_path, tmp_path, monkeypatch):
+    """A database made before migration 002 gets upgraded on the next start."""
+    only_001 = tmp_path / "old_migrations"
+    only_001.mkdir()
+    (only_001 / "001_initial.sql").write_text((MIGRATIONS_DIR / "001_initial.sql").read_text())
+    monkeypatch.setattr("storage.database.MIGRATIONS_DIR", only_001)
+    old = Storage.open(db_path)
+    group = old.get_or_create_group(GUILD_ID)
+    old._connection.execute(
+        "INSERT INTO people (group_id, discord_user_id, display_name) VALUES (?, ?, ?)",
+        (group, USER_ID, "Jackson"),
+    )
+    old._connection.commit()
+    old.close()
+    monkeypatch.undo()  # back to the real migrations folder
+
+    upgraded = Storage.open(db_path)
+
+    assert schema_version(upgraded._connection) == LATEST
+    [jackson] = upgraded.list_people(group)
+    assert (jackson.display_name, jackson.has_left) == ("Jackson", False)
+    upgraded.close()
 
 
 def test_failed_migration_changes_nothing(db_path, tmp_path, monkeypatch):
@@ -232,3 +257,28 @@ def test_database_refuses_a_debt_to_yourself(storage, group_with_people):
     with pytest.raises(sqlite3.IntegrityError):
         storage.create_trip(group, jackson.id, 100, [milk.id], {jackson.id: 100})
     assert storage.last_trip(group) is None  # the failed trip was rolled back completely
+
+
+
+# --- Leaving ---
+
+
+def test_left_people_are_hidden_but_kept(storage, group_with_people):
+    group, jackson, sam = group_with_people
+
+    storage.mark_left(sam.id)
+
+    assert storage.list_people(group) == [jackson]
+    assert [p.display_name for p in storage.list_people(group, include_left=True)] == ["Jackson", "Sam"]
+    assert storage.find_person_by_name(group, "Sam") is None
+    assert storage.find_person_by_discord_id(group, USER_ID) == jackson
+
+
+def test_rejoin_brings_back_the_same_person(storage, group_with_people):
+    group, jackson, _ = group_with_people
+    storage.mark_left(jackson.id)
+    assert storage.find_person_by_discord_id(group, USER_ID) is None
+
+    back = storage.rejoin(jackson.id, "Jacks")
+
+    assert back.id == jackson.id and back.display_name == "Jacks" and not back.has_left
