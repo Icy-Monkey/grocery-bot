@@ -1,0 +1,204 @@
+"""The grocery service: every use case the bot offers, independent of Discord."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from core.errors import GroceryError
+from core.items import clean_item_name, find_item, priced_total, unpriced
+from core.models import Item, Person, SplitType
+from storage.store import Storage
+
+MAX_PERSON_NAME_LENGTH = 32
+MAX_ITEMS_PER_ADD = 20
+
+
+# --- Inputs: how a chat adapter describes what the user typed ---
+
+
+@dataclass(frozen=True)
+class PersonRef:
+    """A person as the user named them: by chat account, or by name."""
+
+    discord_user_id: int | None = None
+    name: str | None = None
+
+    def __str__(self) -> str:
+        return self.name if self.name is not None else "That person"
+
+
+@dataclass(frozen=True)
+class SplitRequest:
+    """Who should share an item, as the user asked for it."""
+
+    everyone: bool = True
+    include_me: bool = False
+    people: tuple[PersonRef, ...] = ()
+
+
+# --- Results: what the service hands back for the adapter to display ---
+
+
+@dataclass(frozen=True)
+class JoinResult:
+    person: Person
+    group_size: int
+    added_to: tuple[Item, ...]  # open "everyone" items the new person now shares
+
+
+@dataclass(frozen=True)
+class ShoppingList:
+    items: tuple[Item, ...]
+    people: dict[int, Person]  # everyone in the group, by id, in join order
+
+    @property
+    def total_cents(self) -> int:
+        return priced_total(self.items)
+
+    @property
+    def unpriced(self) -> list[Item]:
+        return unpriced(self.items)
+
+
+class GroceryService:
+    """Every use case, as plain method calls. Raises GroceryError for user mistakes."""
+
+    def __init__(self, storage: Storage) -> None:
+        self._storage = storage
+
+    # --- Groups and people ---
+
+    def group_for_server(self, server_id: int) -> int:
+        return self._storage.get_or_create_group(server_id)
+
+    def people(self, group_id: int) -> list[Person]:
+        return self._storage.list_people(group_id)
+
+    def require_member(self, group_id: int, discord_user_id: int) -> Person:
+        """The person running a command. They must have joined first."""
+        person = self._storage.find_person_by_discord_id(group_id, discord_user_id)
+        if person is None:
+            raise GroceryError("You're not in the group yet. Use /join first.")
+        return person
+
+    def join(self, group_id: int, discord_user_id: int, display_name: str) -> JoinResult:
+        if self._storage.find_person_by_discord_id(group_id, discord_user_id):
+            raise GroceryError("You're already in the group.")
+        person = self._storage.add_person(group_id, display_name, discord_user_id)
+        return self._finish_join(group_id, person)
+
+    def join_as(self, group_id: int, name: str) -> JoinResult:
+        """Add a pretend roommate (test mode only; the adapter decides if it's allowed)."""
+        name = " ".join(name.split())
+        if not name or len(name) > MAX_PERSON_NAME_LENGTH:
+            raise GroceryError(f"Names need 1 to {MAX_PERSON_NAME_LENGTH} characters.")
+        if name.casefold() in {"me", "everyone"}:
+            raise GroceryError(f"'{name}' has a special meaning in commands. Pick another name.")
+        if self._storage.find_person_by_name(group_id, name):
+            raise GroceryError(f"Someone named {name} is already in the group. Try another name.")
+        person = self._storage.add_person(group_id, name)
+        return self._finish_join(group_id, person)
+
+    def _finish_join(self, group_id: int, person: Person) -> JoinResult:
+        added_to = self._storage.add_to_everyone_items(group_id, person.id)
+        size = len(self._storage.list_people(group_id))
+        return JoinResult(person=person, group_size=size, added_to=tuple(added_to))
+
+    def resolve_person(self, group_id: int, ref: PersonRef) -> Person:
+        """Find the group member someone named, or explain why we can't."""
+        if ref.discord_user_id is not None:
+            person = self._storage.find_person_by_discord_id(group_id, ref.discord_user_id)
+            if person is None:
+                raise GroceryError(f"{ref} isn't in the group yet. They can join with /join.")
+            return person
+
+        people = self._storage.list_people(group_id)
+        wanted = (ref.name or "").casefold()
+        matches = [person for person in people if person.display_name.casefold() == wanted]
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            raise GroceryError(f"More than one person is called {ref.name}. Use an @mention instead.")
+        everyone = ", ".join(person.display_name for person in people)
+        raise GroceryError(f"I don't know anyone called '{ref.name}'. People in the group: {everyone}.")
+
+    # --- The list ---
+
+    def shopping_list(self, group_id: int) -> ShoppingList:
+        people = {person.id: person for person in self._storage.list_people(group_id)}
+        return ShoppingList(items=tuple(self._storage.open_items(group_id)), people=people)
+
+    def add_items(
+        self,
+        group_id: int,
+        actor: Person,
+        names: Sequence[str],
+        price_cents: int | None,
+        split: SplitRequest,
+    ) -> list[Item]:
+        """Add one or more items, all split the same way."""
+        cleaned = [clean_item_name(name) for name in names if name.strip()]
+        if not cleaned:
+            raise GroceryError("Tell me what to add, like /add milk.")
+        if len(cleaned) > MAX_ITEMS_PER_ADD:
+            raise GroceryError(f"That's a lot! Add at most {MAX_ITEMS_PER_ADD} items at a time.")
+        if price_cents is not None and len(cleaned) > 1:
+            raise GroceryError(
+                "A price only works when adding one item. Add them one at a time, "
+                "or set prices later with /price."
+            )
+        split_type, members = self._resolve_split(group_id, actor, split)
+        return [
+            self._storage.add_item(group_id, name, price_cents, split_type, actor.id, members)
+            for name in cleaned
+        ]
+
+    def remove_item(self, group_id: int, actor: Person, query: str) -> Item:
+        item = self._find_open_item(group_id, actor, query)
+        self._storage.remove_item(item.id)
+        return item
+
+    def set_price(self, group_id: int, actor: Person, query: str, price_cents: int) -> Item:
+        item = self._find_open_item(group_id, actor, query)
+        self._storage.set_item_price(item.id, price_cents)
+        return self._storage.get_item(item.id)
+
+    def exclude(self, group_id: int, actor: Person, query: str, ref: PersonRef) -> tuple[Item, Person]:
+        """Leave someone out of an item's split."""
+        item = self._find_open_item(group_id, actor, query)
+        person = self.resolve_person(group_id, ref)
+        if person.id not in item.split_among:
+            raise GroceryError(f"{person.display_name} isn't part of the {item.name} split.")
+        if item.split_among == (person.id,):
+            raise GroceryError(
+                f"{person.display_name} is the only one sharing {item.name}, so it would have "
+                f"nobody to split it. Use /remove {item.name} to take it off the list instead."
+            )
+        self._storage.remove_from_split(item.id, person.id)
+        return self._storage.get_item(item.id), person
+
+    def change_split(self, group_id: int, actor: Person, query: str, split: SplitRequest) -> Item:
+        """Replace who shares an item."""
+        item = self._find_open_item(group_id, actor, query)
+        split_type, members = self._resolve_split(group_id, actor, split)
+        self._storage.set_item_split(item.id, split_type, members)
+        return self._storage.get_item(item.id)
+
+    # --- Helpers ---
+
+    def _find_open_item(self, group_id: int, actor: Person, query: str) -> Item:
+        names = {person.id: person.display_name for person in self._storage.list_people(group_id)}
+        return find_item(self._storage.open_items(group_id), query, actor.id, names)
+
+    def _resolve_split(
+        self, group_id: int, actor: Person, split: SplitRequest
+    ) -> tuple[SplitType, list[int]]:
+        """Turn a split request into a split type and member ids in join order."""
+        if split.everyone:
+            return SplitType.EVERYONE, [person.id for person in self._storage.list_people(group_id)]
+        member_ids = {self.resolve_person(group_id, ref).id for ref in split.people}
+        if split.include_me:
+            member_ids.add(actor.id)
+        if not member_ids:
+            raise GroceryError("Say who shares it: me, everyone, or some names.")
+        split_type = SplitType.ME if member_ids == {actor.id} else SplitType.PEOPLE
+        return split_type, sorted(member_ids)  # person ids are in join order

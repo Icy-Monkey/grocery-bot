@@ -23,6 +23,16 @@ def clean_item_name(raw: str) -> str:
     return name
 
 
+def priced_total(items: Sequence[Item]) -> int:
+    """The sum of all known prices, in cents."""
+    return sum(item.price_cents for item in items if item.price_cents is not None)
+
+
+def unpriced(items: Sequence[Item]) -> list[Item]:
+    """Items that still need a price."""
+    return [item for item in items if item.price_cents is None]
+
+
 def find_item(
     items: Sequence[Item], query: str, requester_id: int, names: Mapping[int, str]
 ) -> Item:
