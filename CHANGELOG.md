@@ -8,8 +8,19 @@ All notable changes to this project, newest first.
 - `/reminders on|off|status`: a weekly check-in post with the shopping list
   and balances, at a chosen day, hour and timezone (migration 004).
 
+- `python3 -m tools.try_bot`: a terminal playground that runs the real
+  commands without Discord (see README, "Try it without Discord").
+
 ### Changed
 - `/help` lists subcommands by full name (`/reminders on`).
+- Trip dates in `/trip` and `/history` are Discord timestamps, so everyone
+  sees them in their own timezone (they were UTC, often "tomorrow" in the US).
+- `/add` and `/repeat` mention when an item with the same name is already on
+  the list (still allowed; it just catches accidental double-adds).
+- People who left are told "You left the group. Use /join to come back."
+
+### Fixed
+- `/export` said "Here are all 1 trips".
 
 ## [Unreleased: v1.2] (branch `next/v1.2`)
 
