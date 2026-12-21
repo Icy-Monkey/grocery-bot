@@ -1,7 +1,7 @@
 """The grocery service: every use case the bot offers, independent of Discord."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from core.balances import Balance, balance_between, net_balances
 from core.errors import GroceryError
@@ -9,7 +9,7 @@ from core.items import clean_item_name, find_item, priced_total, unpriced
 from core.money import format_cents
 from core.models import Item, Person, SplitType, Trip
 from core.splitting import TripBreakdown, calculate_trip
-from storage.store import Storage
+from storage.store import NewItem, Storage
 
 MAX_PERSON_NAME_LENGTH = 32
 MAX_ITEMS_PER_ADD = 20
@@ -60,6 +60,11 @@ class LeaveResult:
 class ShoppingList:
     items: tuple[Item, ...]
     people: dict[int, Person]  # everyone in the group, by id, in join order
+    last_prices: dict[str, int] = field(default_factory=dict)  # lowercase name -> cents
+
+    def last_price(self, item: Item) -> int | None:
+        """What this item cost last time it was bought, if ever."""
+        return self.last_prices.get(item.name.lower())
 
     @property
     def total_cents(self) -> int:
@@ -208,7 +213,11 @@ class GroceryService:
 
     def shopping_list(self, group_id: int) -> ShoppingList:
         people = {person.id: person for person in self._storage.list_people(group_id)}
-        return ShoppingList(items=tuple(self._storage.open_items(group_id)), people=people)
+        return ShoppingList(
+            items=tuple(self._storage.open_items(group_id)),
+            people=people,
+            last_prices=self._storage.last_prices(group_id),
+        )
 
     def add_items(
         self,
@@ -241,6 +250,37 @@ class GroceryService:
         item = self._find_open_item(group_id, actor, query)
         self._storage.set_item_price(item.id, price_cents)
         return self._storage.get_item(item.id)
+
+    def set_price_to_last(self, group_id: int, actor: Person, query: str) -> Item:
+        """Set an item's price to what it cost last time."""
+        item = self._find_open_item(group_id, actor, query)
+        last = self._storage.last_prices(group_id).get(item.name.lower())
+        if last is None:
+            raise GroceryError(f"I don't know what {item.name} cost before. Give a price, like 3.99.")
+        self._storage.set_item_price(item.id, last)
+        return self._storage.get_item(item.id)
+
+    def repeat_last_trip(self, group_id: int, actor: Person) -> list[Item]:
+        """Put everything from the last trip back on the list, split the same way, unpriced.
+
+        People who have since left are dropped from splits; "everyone" items go
+        to whoever is in the group now.
+        """
+        trip = self._storage.last_trip(group_id)
+        if trip is None:
+            raise GroceryError("No trips yet, so there's nothing to repeat.")
+        current = [person.id for person in self._storage.list_people(group_id)]
+        new_items = []
+        for item in trip.items:
+            adder = item.added_by if item.added_by in current else actor.id
+            if item.split_type is SplitType.EVERYONE:
+                members = current
+            elif item.split_type is SplitType.ME:
+                members = [adder]
+            else:
+                members = [person for person in item.split_among if person in current] or [actor.id]
+            new_items.append(NewItem(item.name, None, item.split_type, adder, tuple(members)))
+        return self._storage.add_item_batch(group_id, new_items)
 
     def exclude(self, group_id: int, actor: Person, query: str, ref: PersonRef) -> tuple[Item, Person]:
         """Leave someone out of an item's split."""

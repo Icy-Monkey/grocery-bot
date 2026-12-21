@@ -6,10 +6,22 @@ return plain Python values and core/ data types, never database rows.
 
 import sqlite3
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from core.models import Debt, Item, Payment, Person, SplitType, Trip
 from storage.database import connect, migrate
+
+@dataclass(frozen=True)
+class NewItem:
+    """An item to add, before it has an id."""
+
+    name: str
+    price_cents: int | None
+    split_type: SplitType
+    added_by: int
+    split_among: tuple[int, ...]
+
 
 # Items still on the list have no trip yet.
 _OPEN_ITEMS = "items.group_id = ? AND items.trip_id IS NULL"
@@ -128,21 +140,37 @@ class Storage:
         added_by: int,
         split_among: Sequence[int],
     ) -> list[Item]:
-        """Put several items on the list in one transaction: all are added, or none."""
+        """Put several items on the list, all split the same way, in one transaction."""
+        return self.add_item_batch(
+            group_id, [NewItem(name, price_cents, split_type, added_by, tuple(split_among)) for name in names]
+        )
+
+    def add_item_batch(self, group_id: int, new_items: Sequence["NewItem"]) -> list[Item]:
+        """Put items on the list in one transaction: all are added, or none."""
         item_ids = []
         with self._connection:
-            for name in names:
+            for new in new_items:
                 cursor = self._connection.execute(
                     "INSERT INTO items (group_id, name, price_cents, split_type, added_by)"
                     " VALUES (?, ?, ?, ?, ?)",
-                    (group_id, name, price_cents, split_type.value, added_by),
+                    (group_id, new.name, new.price_cents, new.split_type.value, new.added_by),
                 )
                 item_ids.append(cursor.lastrowid)
                 self._connection.executemany(
                     "INSERT INTO item_splits (item_id, person_id) VALUES (?, ?)",
-                    [(cursor.lastrowid, person_id) for person_id in split_among],
+                    [(cursor.lastrowid, person_id) for person_id in new.split_among],
                 )
         return [self.get_item(item_id) for item_id in item_ids]
+
+    def last_prices(self, group_id: int) -> dict[str, int]:
+        """The most recent price paid for each item name (lowercase), from past trips."""
+        rows = self._connection.execute(
+            "SELECT LOWER(name) AS name, price_cents FROM items"
+            " WHERE group_id = ? AND trip_id IS NOT NULL AND price_cents IS NOT NULL"
+            " ORDER BY trip_id, id",
+            (group_id,),
+        ).fetchall()
+        return {row["name"]: row["price_cents"] for row in rows}  # later trips overwrite earlier
 
     def rename_person(self, person_id: int, display_name: str) -> None:
         with self._connection:

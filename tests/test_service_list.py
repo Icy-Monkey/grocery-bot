@@ -166,3 +166,58 @@ def test_nickname_changes_are_picked_up(service, group, jackson):
 
     assert person.display_name == "Jacks"
     assert [p.display_name for p in service.people(group)] == ["Jacks"]
+
+
+# --- Price memory and repeating trips ---
+
+
+def _buy_everything(service, group, payer):
+    return service.record_payment(group, payer)
+
+
+def test_last_price_hint_and_price_last(service, group, jackson, sam):
+    service.add_items(group, jackson, ["milk"], 399, SplitRequest())
+    _buy_everything(service, group, jackson)
+    service.add_items(group, jackson, ["Milk"], None, SplitRequest())
+
+    shopping = service.shopping_list(group)
+    assert shopping.last_price(shopping.items[0]) == 399
+
+    assert service.set_price_to_last(group, jackson, "milk").price_cents == 399
+
+
+def test_price_last_without_history(service, group, jackson):
+    service.add_items(group, jackson, ["saffron"], None, SplitRequest())
+
+    with pytest.raises(GroceryError, match="don't know what saffron cost"):
+        service.set_price_to_last(group, jackson, "saffron")
+
+
+def test_repeat_last_trip_keeps_splits_and_drops_prices(service, group, jackson, sam):
+    service.add_items(group, jackson, ["milk"], 399, SplitRequest())
+    service.add_items(group, sam, ["chips"], 250, ME_ONLY)
+    _buy_everything(service, group, jackson)
+    alex = service.join_as(group, "Alex").person
+
+    repeated = service.repeat_last_trip(group, jackson)
+
+    milk, chips = repeated
+    assert (milk.name, milk.price_cents, milk.split_among) == ("milk", None, (jackson.id, sam.id, alex.id))
+    assert (chips.name, chips.added_by, chips.split_among) == ("chips", sam.id, (sam.id,))
+
+
+def test_repeat_drops_people_who_left(service, group, jackson, sam):
+    split = SplitRequest(everyone=False, include_me=True, people=(PersonRef(name="Sam"),))
+    service.add_items(group, jackson, ["pizza"], 1000, split)
+    _buy_everything(service, group, jackson)
+    service.settle(group, jackson, PersonRef(name="Sam"))
+    service.leave(group, sam)
+
+    [pizza] = service.repeat_last_trip(group, jackson)
+
+    assert pizza.split_among == (jackson.id,)
+
+
+def test_repeat_with_no_trips(service, group, jackson):
+    with pytest.raises(GroceryError, match="nothing to repeat"):
+        service.repeat_last_trip(group, jackson)

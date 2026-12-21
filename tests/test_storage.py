@@ -313,3 +313,14 @@ def test_database_refuses_paying_yourself(storage, group_with_people):
     group, jackson, _ = group_with_people
     with pytest.raises(sqlite3.IntegrityError):
         storage.add_payment(group, jackson.id, jackson.id, 100)
+
+
+def test_last_prices_come_from_the_latest_trip(storage, group_with_people):
+    group, jackson, _ = group_with_people
+    first = storage.add_item(group, "Milk", 399, SplitType.ME, jackson.id, [jackson.id])
+    storage.create_trip(group, jackson.id, 399, [first.id], {})
+    second = storage.add_item(group, "milk", 429, SplitType.ME, jackson.id, [jackson.id])
+    storage.create_trip(group, jackson.id, 429, [second.id], {})
+    storage.add_item(group, "eggs", 300, SplitType.ME, jackson.id, [jackson.id])  # not bought yet
+
+    assert storage.last_prices(group) == {"milk": 429}
