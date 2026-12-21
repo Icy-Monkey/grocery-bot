@@ -7,7 +7,7 @@ from discord.utils import escape_markdown
 
 from core.models import Item, Person, SplitType
 from core.money import format_cents
-from services.grocery import JoinResult, ShoppingList, TripReport
+from services.grocery import BalanceReport, JoinResult, SettleResult, ShoppingList, TripReport
 
 MAX_MESSAGE_LENGTH = 2000  # Discord's limit for one message
 
@@ -156,3 +156,27 @@ def undone(report: TripReport) -> str:
         f"↩️ Undid {payer}'s {format_cents(report.trip.total_cents)} payment. "
         f"{count} item{'s are' if count != 1 else ' is'} back on the list and its debts are gone."
     )
+
+
+def balances(report: BalanceReport) -> str:
+    if not report.balances:
+        return "✅ Everyone's square. Nobody owes anything."
+    lines = ["💰 **Who owes whom**"]
+    lines += [
+        f"• {_person(report.people, balance.debtor_id)} owes "
+        f"{_person(report.people, balance.creditor_id)} **{format_cents(balance.amount_cents)}**"
+        for balance in report.balances
+    ]
+    lines.append("After paying someone back, run `/settle` with their name.")
+    return "\n".join(lines)
+
+
+def settled(result: SettleResult, actor: Person) -> str:
+    other = name(result.other)
+    balance = result.balance
+    if balance is None:
+        return f"✅ You and {other} were even, so I marked your old debts as settled."
+    amount = format_cents(balance.amount_cents)
+    if balance.debtor_id == actor.id:
+        return f"✅ Settled up: {name(actor)} paid {other} back {amount}."
+    return f"✅ Settled up: {other} paid {name(actor)} back {amount}."

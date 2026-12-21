@@ -222,3 +222,35 @@ def test_undo_paid(chat):
 
     assert reply.text == "↩️ Undid Jackson's $10.00 payment. 1 item is back on the list and its debts are gone."
     assert "**milk**" in chat.run("list").text
+
+
+# --- Balances ---
+
+
+def test_balance_and_settle(chat):
+    _jackson_sam_alex_with_milk(chat)
+    chat.run("paid", by="Sam")
+
+    assert chat.run("balance").text.splitlines()[:3] == [
+        "💰 **Who owes whom**",
+        "• Jackson owes Sam **$3.34**",
+        "• Alex owes Sam **$3.33**",
+    ]
+    assert chat.run("settle", person="Sam").text == "✅ Settled up: Jackson paid Sam back $3.34."
+    assert "Jackson" not in chat.run("balance").text
+
+
+def test_settle_when_square_is_a_private_note(chat):
+    chat.run("join")
+    chat.run("join-as", name="Sam")
+
+    reply = chat.run("settle", person="Sam")
+
+    assert reply.text == "You and Sam are already square. Nothing to settle."
+    assert reply.private
+
+
+def test_everyone_square(chat):
+    chat.run("join")
+
+    assert chat.run("balance").text == "✅ Everyone's square. Nobody owes anything."
