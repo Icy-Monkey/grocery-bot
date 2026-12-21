@@ -11,7 +11,7 @@ MONDAY = date(2026, 12, 21)
 
 
 def test_new_database_is_fully_migrated(storage, db_path):
-    assert schema_version(connect(db_path)) == latest_version() == 1
+    assert schema_version(connect(db_path)) == latest_version()  # never a fixed number: migrations get added
 
 
 def test_migrating_twice_changes_nothing(db_path):

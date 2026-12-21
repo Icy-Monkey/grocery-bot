@@ -89,6 +89,10 @@ but today they're two different lines. Same for "Juice of 1 lemon".
 - Hint: after reading the name, check whether its last word is a count unit
   (`split_unit` works on the *start* of text; you may want a helper for the
   end). For "juice of"/"zest of", move that part into the note.
+- Heads-up: `tests/test_ingredients.py` has a case saying "Juice of 1 lemon"
+  is *not* understood. This task changes that on purpose, so update that
+  case too. Changing a test is fine when the behaviour changes on purpose;
+  say so in the commit message.
 
 ## 8. Shopping list by aisle · medium · core + web
 
