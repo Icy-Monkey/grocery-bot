@@ -182,3 +182,53 @@ def test_database_refuses_bad_prices(storage, group_with_people):
     group, jackson, _ = group_with_people
     with pytest.raises(sqlite3.IntegrityError):
         storage.add_item(group, "free?", 0, SplitType.ME, jackson.id, [jackson.id])
+
+
+# --- Trips and debts ---
+
+
+def test_create_trip_takes_items_off_the_list_and_saves_debts(storage, group_with_people):
+    group, jackson, sam = group_with_people
+    milk = storage.add_item(group, "milk", 1000, SplitType.EVERYONE, jackson.id, [jackson.id, sam.id])
+
+    trip = storage.create_trip(group, sam.id, 1000, [milk.id], {jackson.id: 500})
+
+    assert storage.open_items(group) == []
+    assert [item.id for item in trip.items] == [milk.id]
+    assert [(d.debtor_id, d.creditor_id, d.amount_cents) for d in trip.debts] == [(jackson.id, sam.id, 500)]
+    assert storage.last_trip(group) == trip
+
+
+def test_delete_trip_puts_items_back(storage, group_with_people):
+    group, jackson, sam = group_with_people
+    milk = storage.add_item(group, "milk", 1000, SplitType.EVERYONE, jackson.id, [jackson.id, sam.id])
+    trip = storage.create_trip(group, sam.id, 1000, [milk.id], {jackson.id: 500})
+
+    storage.delete_trip(trip.id)
+
+    assert [item.id for item in storage.open_items(group)] == [milk.id]
+    assert storage.last_trip(group) is None
+    assert storage.unsettled_debts(group) == []
+
+
+def test_settle_marks_debts_both_ways_only_between_the_two(storage, group_with_people):
+    group, jackson, sam = group_with_people
+    alex = storage.add_person(group, "Alex")
+    milk = storage.add_item(group, "milk", 900, SplitType.EVERYONE, jackson.id, [jackson.id, sam.id, alex.id])
+    storage.create_trip(group, sam.id, 900, [milk.id], {jackson.id: 300, alex.id: 300})
+    eggs = storage.add_item(group, "eggs", 400, SplitType.PEOPLE, jackson.id, [sam.id])
+    storage.create_trip(group, jackson.id, 400, [eggs.id], {sam.id: 400})
+
+    marked = storage.settle_debts_between(group, jackson.id, sam.id)
+
+    assert marked == 2  # Jackson -> Sam and Sam -> Jackson
+    remaining = storage.unsettled_debts(group)
+    assert [(d.debtor_id, d.creditor_id) for d in remaining] == [(alex.id, sam.id)]
+
+
+def test_database_refuses_a_debt_to_yourself(storage, group_with_people):
+    group, jackson, _ = group_with_people
+    milk = storage.add_item(group, "milk", 100, SplitType.ME, jackson.id, [jackson.id])
+    with pytest.raises(sqlite3.IntegrityError):
+        storage.create_trip(group, jackson.id, 100, [milk.id], {jackson.id: 100})
+    assert storage.last_trip(group) is None  # the failed trip was rolled back completely

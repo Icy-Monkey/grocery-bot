@@ -5,10 +5,10 @@ return plain Python values and core/ data types, never database rows.
 """
 
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from core.models import Item, Person, SplitType
+from core.models import Debt, Item, Person, SplitType, Trip
 from storage.database import connect, migrate
 
 # Items still on the list have no trip yet.
@@ -159,6 +159,101 @@ class Storage:
             item
             for item in self.open_items(group_id)
             if item.split_type is SplitType.EVERYONE and person_id in item.split_among
+        ]
+
+    # --- Trips and debts ---
+
+    def create_trip(
+        self,
+        group_id: int,
+        paid_by: int,
+        total_cents: int,
+        item_ids: Sequence[int],
+        debts: Mapping[int, int],
+    ) -> Trip:
+        """Record a purchase: the trip, its items (taken off the list) and its debts.
+
+        All in one transaction: either everything is saved or nothing is.
+        """
+        with self._connection:
+            cursor = self._connection.execute(
+                "INSERT INTO trips (group_id, paid_by, total_cents) VALUES (?, ?, ?)",
+                (group_id, paid_by, total_cents),
+            )
+            trip_id = cursor.lastrowid
+            self._connection.executemany(
+                "UPDATE items SET trip_id = ? WHERE id = ? AND trip_id IS NULL",
+                [(trip_id, item_id) for item_id in item_ids],
+            )
+            self._connection.executemany(
+                "INSERT INTO debts (trip_id, debtor_id, creditor_id, amount_cents) VALUES (?, ?, ?, ?)",
+                [(trip_id, debtor, paid_by, cents) for debtor, cents in debts.items()],
+            )
+        return self.get_trip(trip_id)
+
+    def get_trip(self, trip_id: int) -> Trip | None:
+        row = self._connection.execute("SELECT * FROM trips WHERE id = ?", (trip_id,)).fetchone()
+        if row is None:
+            return None
+        return Trip(
+            id=row["id"],
+            paid_by=row["paid_by"],
+            total_cents=row["total_cents"],
+            created_at=row["created_at"],
+            items=tuple(self._load_items("items.trip_id = ?", (trip_id,))),
+            debts=tuple(self._load_debts("debts.trip_id = ?", (trip_id,))),
+        )
+
+    def last_trip(self, group_id: int) -> Trip | None:
+        row = self._connection.execute(
+            "SELECT id FROM trips WHERE group_id = ? ORDER BY id DESC LIMIT 1", (group_id,)
+        ).fetchone()
+        return self.get_trip(row["id"]) if row else None
+
+    def delete_trip(self, trip_id: int) -> None:
+        """Undo a purchase: put its items back on the list and delete its debts."""
+        with self._connection:
+            self._connection.execute("DELETE FROM debts WHERE trip_id = ?", (trip_id,))
+            self._connection.execute("UPDATE items SET trip_id = NULL WHERE trip_id = ?", (trip_id,))
+            self._connection.execute("DELETE FROM trips WHERE id = ?", (trip_id,))
+
+    def unsettled_debts(self, group_id: int) -> list[Debt]:
+        """Every debt in the group that hasn't been paid back, oldest first."""
+        return self._load_debts(
+            "debts.trip_id IN (SELECT id FROM trips WHERE group_id = ?) AND debts.settled_at IS NULL",
+            (group_id,),
+        )
+
+    def settle_debts_between(self, group_id: int, person_a: int, person_b: int) -> int:
+        """Mark every unpaid debt between two people as paid, both directions.
+
+        Returns how many debts were marked.
+        """
+        with self._connection:
+            cursor = self._connection.execute(
+                "UPDATE debts SET settled_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"
+                " WHERE settled_at IS NULL"
+                " AND trip_id IN (SELECT id FROM trips WHERE group_id = ?)"
+                " AND ((debtor_id = ? AND creditor_id = ?) OR (debtor_id = ? AND creditor_id = ?))",
+                (group_id, person_a, person_b, person_b, person_a),
+            )
+        return cursor.rowcount
+
+    def _load_debts(self, condition: str, params: tuple) -> list[Debt]:
+        """Load debts matching a WHERE condition (a fixed string from this file)."""
+        rows = self._connection.execute(
+            f"SELECT * FROM debts WHERE {condition} ORDER BY debts.id", params
+        ).fetchall()
+        return [
+            Debt(
+                id=row["id"],
+                trip_id=row["trip_id"],
+                debtor_id=row["debtor_id"],
+                creditor_id=row["creditor_id"],
+                amount_cents=row["amount_cents"],
+                settled=row["settled_at"] is not None,
+            )
+            for row in rows
         ]
 
     def _load_items(self, condition: str, params: tuple) -> list[Item]:
