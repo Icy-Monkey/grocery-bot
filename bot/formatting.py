@@ -57,12 +57,19 @@ def describe_split(item: Item, people: Mapping[int, Person]) -> str:
     return names(sharing)
 
 
-def price_text(item: Item) -> str:
-    return format_cents(item.price_cents) if item.price_cents is not None else "no price yet"
+def price_text(item: Item, last_price: int | None = None) -> str:
+    if item.price_cents is not None:
+        return format_cents(item.price_cents)
+    if last_price is not None:
+        return f"no price yet (last time {format_cents(last_price)})"
+    return "no price yet"
 
 
-def item_line(item: Item, people: Mapping[int, Person]) -> str:
-    return f"`#{item.id}` **{item_name(item)}** · {price_text(item)} · {describe_split(item, people)}"
+def item_line(item: Item, people: Mapping[int, Person], last_price: int | None = None) -> str:
+    return (
+        f"`#{item.id}` **{item_name(item)}** · {price_text(item, last_price)} · "
+        f"{describe_split(item, people)}"
+    )
 
 
 # --- Replies for specific commands ---
@@ -83,12 +90,16 @@ def joined(result: JoinResult, pretend: bool = False) -> str:
     return "\n".join(lines)
 
 
-def added(items: Sequence[Item], people: Mapping[int, Person]) -> str:
-    split = describe_split(items[0], people)
+def added(items: Sequence[Item], shopping: ShoppingList) -> str:
+    split = describe_split(items[0], shopping.people)
     if len(items) == 1:
         item = items[0]
         price = f" ({format_cents(item.price_cents)})" if item.price_cents is not None else ""
-        return f"Added **{item_name(item)}**{price} `#{item.id}`, split among {split}."
+        text = f"Added **{item_name(item)}**{price} `#{item.id}`, split among {split}."
+        last = shopping.last_price(item)
+        if item.price_cents is None and last is not None:
+            text += f" Last time it was {format_cents(last)}: `/price {item.name} last` to reuse it."
+        return text
     listed = ", ".join(f"**{item_name(item)}**" for item in items)
     return f"Added {len(items)} items: {listed}. Each is split among {split}."
 
@@ -98,7 +109,7 @@ def shopping_list(shopping: ShoppingList) -> str:
         return "The list is empty. Add something with `/add milk`."
     count = len(shopping.items)
     lines = [f"🛒 **Grocery list** ({count} item{'s' if count != 1 else ''})"]
-    lines += [item_line(item, shopping.people) for item in shopping.items]
+    lines += [item_line(item, shopping.people, shopping.last_price(item)) for item in shopping.items]
     footer = f"Total so far: **{format_cents(shopping.total_cents)}**"
     missing = len(shopping.unpriced)
     if missing:
@@ -253,3 +264,11 @@ def paid_back(result: PaybackResult, actor: Person) -> str:
     if result.remaining is None:
         return text + " You're all square now ✅"
     return text + f" Still owed: **{format_cents(result.remaining.amount_cents)}**."
+
+
+def repeated(items: Sequence[Item], shopping: ShoppingList) -> str:
+    listed = ", ".join(f"**{item_name(item)}**" for item in items)
+    return (
+        f"🔁 Put {len(items)} item{'s' if len(items) != 1 else ''} from the last trip back on the list: "
+        f"{listed}. Prices are empty; `/price <item> last` reuses last time's price."
+    )

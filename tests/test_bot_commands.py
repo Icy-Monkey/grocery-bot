@@ -349,3 +349,32 @@ def test_payback_too_much_is_refused_privately(chat):
 
     assert reply.text == "You only owe Sam $3.34. If you paid it all, use /settle Sam."
     assert reply.private
+
+
+# --- Price memory and /repeat ---
+
+
+def test_price_memory_and_repeat(chat):
+    chat.run("join")
+    chat.run("add", item="milk", price="3.99")
+    chat.run("paid")
+
+    assert chat.run("add", item="milk").text == (
+        "Added **milk** `#2`, split among everyone. "
+        "Last time it was $3.99: `/price milk last` to reuse it."
+    )
+    assert "no price yet (last time $3.99)" in chat.run("list").text
+    assert chat.run("price", item="milk", amount="last").text == "**milk** is now $3.99."
+
+
+def test_repeat_command(chat):
+    chat.run("join")
+    chat.run("add", item="milk, eggs")
+    chat.run("price", item="milk", amount="3")
+    chat.run("price", item="eggs", amount="4")
+    chat.run("paid")
+
+    reply = chat.run("repeat")
+
+    assert reply.text.startswith("🔁 Put 2 items from the last trip back on the list: **milk**, **eggs**.")
+    assert "last time $3.00" in chat.run("list").text
