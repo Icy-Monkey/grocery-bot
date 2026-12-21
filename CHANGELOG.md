@@ -5,6 +5,9 @@ All notable changes to this project, newest first.
 ## [Unreleased]
 
 ### Added
+- Paying: `/paid` (or `/paid by:Sam`) records a trip and who owes the payer,
+  `/trip` shows its breakdown, `/undo-paid` reverses an accidental `/paid`.
+  Splits are exact to the cent.
 - Shopping list: `/add` (several items at once, optional price and split),
   `/remove`, `/price`, `/list`, `/exclude`, `/split`, with item and person
   autocomplete. Late joiners are added to "everyone" items and told which.
