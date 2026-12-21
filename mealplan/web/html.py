@@ -5,6 +5,12 @@ recipe called <script> is shown as text, never run. There's no JavaScript.
 """
 
 from html import escape
+from urllib.parse import quote
+
+# A tab icon drawn from an emoji, inside the page itself (no extra request).
+FAVICON = "data:image/svg+xml," + quote(
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🥕</text></svg>"
+)
 
 NAV = [("/plan", "Plan"), ("/recipes", "Recipes"), ("/shopping", "Shopping"), ("/pantry", "Pantry")]
 
@@ -76,6 +82,15 @@ form.add-meal { display: grid; gap: .4rem; }
 form.add-meal select { min-width: 0; }
 details summary { cursor: pointer; color: var(--muted); }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+@media print {
+  header.top, footer, .toolbar, form, textarea, .hint, details, button, .notice { display: none !important; }
+  body { background: #fff; color: #000; }
+  main { padding: 0; }
+  .card { border: none; padding: 0; box-shadow: none; }
+  .grid2, .week { display: block; }
+  .card + .card, .day { margin-top: 1rem; }
+  a { color: inherit; text-decoration: none; }
+}
 """
 
 
@@ -94,7 +109,7 @@ def page(title: str, body: str, active: str = "", notice: str = "", error: str =
     return (
         "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-        f"<title>{e(title)} · Meal planner</title><style>{STYLE}</style></head><body>"
+        f'<title>{e(title)} · Meal planner</title><link rel="icon" href="{FAVICON}"><style>{STYLE}</style></head><body>'
         f'<header class="top"><a class="brand" href="/plan">🥕 Meal planner</a><nav aria-label="Main">{nav}</nav></header>'
         f"<main>{messages}{body}</main>"
         "<footer>Runs on your computer. Your recipes are saved in a file next to the app.</footer>"

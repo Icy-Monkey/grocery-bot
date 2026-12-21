@@ -50,6 +50,12 @@ def test_unknown_pages_and_methods(app):
     assert response.status == 405 and response.headers["Allow"] == "POST"
 
 
+def test_pages_have_an_icon_and_a_print_layout(app):
+    body = get(app, "/plan").body
+    assert '<link rel="icon" href="data:image/svg+xml,' in body
+    assert "@media print" in body
+
+
 def test_trailing_slashes_are_fine(app):
     assert get(app, "/recipes/").status == 200
 
