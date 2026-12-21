@@ -282,3 +282,13 @@ def test_rejoin_brings_back_the_same_person(storage, group_with_people):
     back = storage.rejoin(jackson.id, "Jacks")
 
     assert back.id == jackson.id and back.display_name == "Jacks" and not back.has_left
+
+
+def test_add_items_is_all_or_nothing(storage, group_with_people):
+    group, jackson, _ = group_with_people
+
+    with pytest.raises(sqlite3.IntegrityError):
+        # The second split points at a person who doesn't exist, so nothing is saved.
+        storage.add_items(group, ["milk", "eggs"], None, SplitType.PEOPLE, jackson.id, [jackson.id, 999])
+
+    assert storage.open_items(group) == []

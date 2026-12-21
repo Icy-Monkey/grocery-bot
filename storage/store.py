@@ -117,18 +117,38 @@ class Storage:
         split_among: Sequence[int],
     ) -> Item:
         """Put an item on the list, split among the given people."""
+        return self.add_items(group_id, [name], price_cents, split_type, added_by, split_among)[0]
+
+    def add_items(
+        self,
+        group_id: int,
+        names: Sequence[str],
+        price_cents: int | None,
+        split_type: SplitType,
+        added_by: int,
+        split_among: Sequence[int],
+    ) -> list[Item]:
+        """Put several items on the list in one transaction: all are added, or none."""
+        item_ids = []
         with self._connection:
-            cursor = self._connection.execute(
-                "INSERT INTO items (group_id, name, price_cents, split_type, added_by)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (group_id, name, price_cents, split_type.value, added_by),
+            for name in names:
+                cursor = self._connection.execute(
+                    "INSERT INTO items (group_id, name, price_cents, split_type, added_by)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (group_id, name, price_cents, split_type.value, added_by),
+                )
+                item_ids.append(cursor.lastrowid)
+                self._connection.executemany(
+                    "INSERT INTO item_splits (item_id, person_id) VALUES (?, ?)",
+                    [(cursor.lastrowid, person_id) for person_id in split_among],
+                )
+        return [self.get_item(item_id) for item_id in item_ids]
+
+    def rename_person(self, person_id: int, display_name: str) -> None:
+        with self._connection:
+            self._connection.execute(
+                "UPDATE people SET display_name = ? WHERE id = ?", (display_name, person_id)
             )
-            item_id = cursor.lastrowid
-            self._connection.executemany(
-                "INSERT INTO item_splits (item_id, person_id) VALUES (?, ?)",
-                [(item_id, person_id) for person_id in split_among],
-            )
-        return self.get_item(item_id)
 
     def get_item(self, item_id: int) -> Item | None:
         items = self._load_items("items.id = ?", (item_id,))

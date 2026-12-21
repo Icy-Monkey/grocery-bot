@@ -1,7 +1,7 @@
 """The grocery service: every use case the bot offers, independent of Discord."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from core.balances import Balance, balance_between, net_balances
 from core.errors import GroceryError
@@ -109,11 +109,19 @@ class GroceryService:
     def people(self, group_id: int) -> list[Person]:
         return self._storage.list_people(group_id)
 
-    def require_member(self, group_id: int, discord_user_id: int) -> Person:
-        """The person running a command. They must have joined first."""
+    def require_member(
+        self, group_id: int, discord_user_id: int, current_name: str | None = None
+    ) -> Person:
+        """The person running a command. They must have joined first.
+
+        If their chat name changed since they joined, the saved name is updated.
+        """
         person = self._storage.find_person_by_discord_id(group_id, discord_user_id)
         if person is None:
             raise GroceryError("You're not in the group yet. Use /join first.")
+        if current_name and current_name != person.display_name:
+            self._storage.rename_person(person.id, current_name)
+            person = replace(person, display_name=current_name)
         return person
 
     def join(self, group_id: int, discord_user_id: int, display_name: str) -> JoinResult:
@@ -213,10 +221,7 @@ class GroceryService:
                 "or set prices later with /price."
             )
         split_type, members = self._resolve_split(group_id, actor, split)
-        return [
-            self._storage.add_item(group_id, name, price_cents, split_type, actor.id, members)
-            for name in cleaned
-        ]
+        return self._storage.add_items(group_id, cleaned, price_cents, split_type, actor.id, members)
 
     def remove_item(self, group_id: int, actor: Person, query: str) -> Item:
         item = self._find_open_item(group_id, actor, query)

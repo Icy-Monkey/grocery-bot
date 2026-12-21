@@ -159,3 +159,10 @@ def test_shopping_list_totals(service, group, jackson):
 
     assert shopping.total_cents == 399
     assert [item.name for item in shopping.unpriced] == ["eggs"]
+
+
+def test_nickname_changes_are_picked_up(service, group, jackson):
+    person = service.require_member(group, JACKSON_ACCOUNT, current_name="Jacks")
+
+    assert person.display_name == "Jacks"
+    assert [p.display_name for p in service.people(group)] == ["Jacks"]
