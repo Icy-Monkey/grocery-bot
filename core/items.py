@@ -1,0 +1,59 @@
+"""Rules for the grocery list itself: naming items and finding them."""
+
+import re
+from collections.abc import Mapping, Sequence
+
+from core.errors import GroceryError
+from core.models import Item
+
+MAX_NAME_LENGTH = 50
+
+_ITEM_NUMBER = re.compile(r"#(\d+)")
+
+
+def clean_item_name(raw: str) -> str:
+    """Tidy an item name and check it's usable."""
+    name = " ".join(raw.split())  # trim and collapse repeated spaces
+    if not name:
+        raise GroceryError("An item needs a name, like milk.")
+    if len(name) > MAX_NAME_LENGTH:
+        raise GroceryError(f"Item names can be at most {MAX_NAME_LENGTH} characters.")
+    if _ITEM_NUMBER.fullmatch(name):
+        raise GroceryError(f"'{name}' looks like an item number. Give the item a real name.")
+    return name
+
+
+def find_item(
+    items: Sequence[Item], query: str, requester_id: int, names: Mapping[int, str]
+) -> Item:
+    """Find the item someone means by a name or a number like '#7'.
+
+    Duplicate names are allowed (docs/decisions/0005), so:
+    1. A number always means exactly that item.
+    2. A name matching one item means that item.
+    3. If several match but exactly one was added by the requester, use theirs.
+    4. Otherwise, don't guess: ask for the number.
+    """
+    query = query.strip()
+    number = _ITEM_NUMBER.fullmatch(query)
+    if number:
+        for item in items:
+            if item.id == int(number.group(1)):
+                return item
+        raise GroceryError(f"There's no item {query} on the list. Check the numbers with /list.")
+
+    matches = [item for item in items if item.name.casefold() == query.casefold()]
+    if not matches:
+        raise GroceryError(f"There's no {query} on the list. See what's there with /list.")
+    if len(matches) == 1:
+        return matches[0]
+
+    mine = [item for item in matches if item.added_by == requester_id]
+    if len(mine) == 1:
+        return mine[0]
+
+    options = ", ".join(f"#{item.id} (added by {names.get(item.added_by, '?')})" for item in matches)
+    raise GroceryError(
+        f"There are {len(matches)} items called {query}: {options}. "
+        f"Use the number instead, like #{matches[-1].id}."
+    )
