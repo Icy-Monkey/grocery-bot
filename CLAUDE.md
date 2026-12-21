@@ -23,7 +23,11 @@ APIs, testing, and coding with AI. My goal is to learn, not just get working cod
 ## Architecture rules (from the spec, section 6)
 - `core/`: money math and list rules. Plain Python only: no Discord, SQL or internet.
 - `storage/`: saving and loading with SQLite, plus migrations. No Discord.
-- `bot/`: Discord commands and replies. Calls `core/` and `storage/`. No SQL, no money math.
+- `services/`: one method per use case (join, add, pay, settle). Calls `core/`
+  and `storage/`. No Discord, no SQL. See docs/decisions/0006.
+- `bot/`: Discord commands and replies only. Calls `services/`. No SQL, no money
+  math, no business rules.
+- User-fixable problems raise `core.errors.GroceryError` with a friendly message.
 - `config.py`: the only place settings and secrets are read (from `.env`).
 - Money is always integer cents.
 - Don't build future features (spec section 8). Leave clean seams instead.
