@@ -4,7 +4,14 @@ All notable changes to this project, newest first.
 
 ## [Unreleased]
 
+Version 1 is feature-complete. It becomes v1.0 after every command has been
+checked by hand in Discord (spec section 12).
+
 ### Added
+- `/help`, built automatically from the registered commands, with a quick start.
+- README: full setup from scratch, every command, troubleshooting, and how to
+  add features.
+- An architecture test that fails if a layer imports something it shouldn't.
 - Balances: `/balance` nets debts per pair of people across all trips;
   `/settle` marks everything between you and someone as paid back.
 - Paying: `/paid` (or `/paid by:Sam`) records a trip and who owes the payer,

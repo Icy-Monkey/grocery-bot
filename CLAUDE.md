@@ -28,6 +28,8 @@ APIs, testing, and coding with AI. My goal is to learn, not just get working cod
 - `bot/`: Discord commands and replies only. Calls `services/`. No SQL, no money
   math, no business rules.
 - User-fixable problems raise `core.errors.GroceryError` with a friendly message.
+- `tests/test_architecture.py` enforces these import rules. Don't weaken it to make code fit.
+- How to add a feature (layer by layer): see "Adding a feature" in README.md.
 - `config.py`: the only place settings and secrets are read (from `.env`).
 - Money is always integer cents.
 - Don't build future features (spec section 8). Leave clean seams instead.
