@@ -14,9 +14,9 @@ class Storage:
         self._connection = connection
 
     @classmethod
-    def open(cls, path: str | Path) -> "Storage":
+    def open(cls, path: str | Path, threaded: bool = False) -> "Storage":
         """Open (or create) the database and bring its tables up to date."""
-        connection = connect(path)
+        connection = connect(path, threaded=threaded)
         migrate(connection)
         return cls(connection)
 

@@ -11,9 +11,13 @@ from pathlib import Path
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 
 
-def connect(path: str | Path) -> sqlite3.Connection:
-    """Open the database file (creating it if needed) with our standard settings."""
-    connection = sqlite3.connect(path)
+def connect(path: str | Path, threaded: bool = False) -> sqlite3.Connection:
+    """Open the database file (creating it if needed) with our standard settings.
+
+    threaded=True lets other threads use this connection. Only do that when a
+    lock makes sure just one thread uses it at a time (the web server does).
+    """
+    connection = sqlite3.connect(path, check_same_thread=not threaded)
     connection.row_factory = sqlite3.Row  # rows can be read by column name: row["name"]
     connection.execute("PRAGMA foreign_keys = ON")  # SQLite ignores foreign keys without this
     return connection
