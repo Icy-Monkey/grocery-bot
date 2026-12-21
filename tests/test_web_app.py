@@ -180,6 +180,9 @@ def test_plan_errors_show_on_the_plan_page(app):
     response = post(app, "/plan", {"day": "2026-12-24", "recipe_id": "1", "servings": "500"})
     assert response.status == 422 and "between 1 and 100" in response.body
     assert get(app, "/plan", week="not-a-date").status == 400
+    for extreme in ("0001-01-01", "9999-12-31"):  # used to crash computing the next/previous week
+        assert get(app, "/plan", week=extreme).status == 400
+        assert get(app, "/shopping", week=extreme).status == 400
 
 
 def test_remove_a_planned_meal(app, planner):

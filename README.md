@@ -72,7 +72,7 @@ none). By default it only listens on this computer (127.0.0.1). Details:
 ## Tests
 
 ```bash
-pytest            # about 240 tests, under a second
+pytest            # about 640 tests (400 of them random plans), under a second
 ```
 
 ## Next

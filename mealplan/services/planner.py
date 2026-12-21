@@ -216,11 +216,18 @@ def parse_servings(text: str) -> int:
     return check_servings(servings)
 
 
+FIRST_YEAR, LAST_YEAR = 1900, 2200  # far beyond any meal plan, and safely inside what dates can do
+
+
 def parse_day(text: str) -> date:
     try:
-        return date.fromisoformat(text.strip())
+        day = date.fromisoformat(text.strip())
     except ValueError:
         raise MealPlanError("That isn't a date I understand. Use the form's date picker.") from None
+    if not FIRST_YEAR <= day.year <= LAST_YEAR:
+        # Year 1 or 9999 would crash "previous week"/"next week" (dates stop at those years).
+        raise MealPlanError(f"Pick a date between {FIRST_YEAR} and {LAST_YEAR}.")
+    return day
 
 
 def _clean_text(text: str) -> str:
