@@ -2,7 +2,8 @@
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from functools import cache
+from zoneinfo import ZoneInfo, available_timezones
 
 from core.errors import GroceryError
 
@@ -27,16 +28,23 @@ class Reminder:
     last_sent: datetime | None  # UTC
 
 
+@cache
+def _official_names() -> dict[str, str]:
+    """Every timezone name, keyed by its lowercase form."""
+    return {name.casefold(): name for name in available_timezones()}
+
+
 def parse_timezone(name: str) -> str:
-    """Check a timezone name like 'America/New_York' and return it."""
-    try:
-        ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
+    """Check a timezone name and return its official spelling: 'america/new_york' ->
+    'America/New_York'. (Some computers ignore capitals in these names and others
+    don't, so only the official spelling is saved.)"""
+    official = _official_names().get(name.strip().casefold())
+    if official is None:
         raise GroceryError(
             f"'{name}' isn't a timezone I know. Use a name like America/New_York, "
             "Europe/London or UTC."
-        ) from None
-    return name
+        )
+    return official
 
 
 def latest_scheduled_time(schedule: ReminderSchedule, now: datetime) -> datetime:

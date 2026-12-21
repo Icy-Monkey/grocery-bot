@@ -72,6 +72,10 @@ def test_every_hour_of_a_week_is_due_exactly_once(weekday, hour):
 
 def test_timezone_names():
     assert parse_timezone("America/New_York") == "America/New_York"
+    assert parse_timezone(" america/new_york ") == "America/New_York"  # official spelling saved
+    assert parse_timezone("utc") == "UTC"
+    with pytest.raises(GroceryError):
+        parse_timezone("../../etc/passwd")
     with pytest.raises(GroceryError, match="isn't a timezone"):
         parse_timezone("Mars/Olympus")
 
