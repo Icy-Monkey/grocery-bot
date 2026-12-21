@@ -93,3 +93,28 @@ def test_timezone_autocomplete():
 def test_help_lists_each_reminder_subcommand(chat):
     text = chat.run("help").text
     assert "/reminders on" in text and "/reminders off" in text and "/reminders status" in text
+
+
+def test_turning_on_where_the_bot_cannot_post_explains_why(chat, service):
+    chat.run("join")
+    interaction = chat.interaction()
+    interaction.app_permissions = discord.Permissions(view_channel=True, send_messages=False)
+    command = chat.bot.tree.get_command("reminders").get_command("on")
+
+    asyncio.run(command.callback(interaction, day="sunday", hour=18))
+
+    reply = interaction.response.send_message.call_args
+    assert "not allowed to post in this channel" in reply.args[0]
+    assert reply.kwargs["ephemeral"] is True
+    assert service.reminder(service.group_for_server(interaction.guild_id)) is None  # nothing saved
+
+
+def test_can_post_checks_the_right_permission_for_threads():
+    from bot.commands.reminders import can_post_here
+
+    interaction = MagicMock()
+    interaction.channel = MagicMock(spec=discord.Thread)
+    interaction.app_permissions = discord.Permissions(view_channel=True, send_messages=True)
+    assert not can_post_here(interaction)  # threads need "send messages in threads"
+    interaction.app_permissions = discord.Permissions(view_channel=True, send_messages_in_threads=True)
+    assert can_post_here(interaction)

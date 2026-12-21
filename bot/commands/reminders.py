@@ -27,6 +27,21 @@ async def timezone_autocomplete(interaction: discord.Interaction, current: str) 
     return [app_commands.Choice(name=name, value=name) for name in matches[:MAX_CHOICES]]
 
 
+CANT_POST = (
+    "I can reply to commands here, but I'm not allowed to post in this channel on my own, "
+    "so the weekly check-in would never arrive. Ask a server admin to give me **Send Messages** "
+    "here, or run `/reminders on` in another channel."
+)
+
+
+def can_post_here(interaction: discord.Interaction) -> bool:
+    """Can the bot send its own messages (not just command replies) in this channel?"""
+    permissions = interaction.app_permissions
+    if isinstance(interaction.channel, discord.Thread):
+        return permissions.view_channel and permissions.send_messages_in_threads
+    return permissions.view_channel and permissions.send_messages
+
+
 def register(tree: app_commands.CommandTree, service: GroceryService) -> None:
     reminders = app_commands.Group(
         name="reminders", description="A weekly post with the shopping list and who owes whom", guild_only=True
@@ -46,6 +61,9 @@ def register(tree: app_commands.CommandTree, service: GroceryService) -> None:
         timezone: str = "UTC",
     ) -> None:
         group, _ = group_and_member(service, interaction)
+        if not can_post_here(interaction):
+            await send(interaction, CANT_POST, private=True)
+            return
         reminder = service.set_reminder(group, interaction.channel_id, day, hour, timezone, now=_now())
         await send(interaction, formatting.reminder_on(reminder))
 

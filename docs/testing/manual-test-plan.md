@@ -144,4 +144,4 @@ owe Sam **$3.34**, Alex owes Sam **$3.33**.
 | 11.8 | `/reminders off`, then `/reminders off` again | `...off...`, then private `Weekly reminders are already off.` |
 | 11.9 | After a `/paid`, run `/trip` and `/history` | Dates show as normal dates in your timezone (not `<t:...>` text) |
 | 11.10 | `/add milk` twice | Second reply ends with `Already on the list: milk #1 ...` |
-
+| 11.11 | In a channel where the bot's **Send Messages** is turned off, `/reminders on` | Private: `...not allowed to post in this channel on my own...`; nothing saved |

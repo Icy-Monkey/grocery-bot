@@ -133,6 +133,7 @@ roommate pay. Set it back to `false` for real use and the command disappears.
 | `DISCORD_TOKEN is missing` / login failed | Paste the token from the Developer Portal's **Bot** tab into `.env` (reset it if unsure) |
 | Commands don't show up when typing `/` | Wait a minute, or restart the Discord app. Check the bot was invited with the `applications.commands` scope |
 | "You're not in the group yet" | Run `/join` first |
+| The weekly check-in never arrives | The bot needs **Send Messages** in that channel (check the channel's permission settings), and must be running at that hour (or within a day after) |
 
 ## Settings (`.env`)
 
