@@ -1,0 +1,22 @@
+# Runs the test suite on GitHub for every push and pull request.
+# Results show as a check mark (or red X) next to each commit and PR.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # 3.10 is the oldest version the README promises; 3.14 is what we develop on.
+        python-version: ["3.10", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install -r requirements.txt
+      - run: pytest
