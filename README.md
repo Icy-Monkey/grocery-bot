@@ -56,3 +56,12 @@ python3 -m bot
 When it prints `Logged in as ...`, type `/ping` in your server. The bot replies
 `pong`. Press `Ctrl+C` to stop it. New or changed commands can take a minute
 to appear in Discord, and restarting the Discord app makes them show up sooner.
+
+Data is saved in the file named by `DATABASE_PATH` (default `grocery.db`).
+Delete that file to start over with an empty group.
+
+### Testing alone
+
+Set `ENABLE_TEST_COMMANDS=true` in `.env` and restart the bot. That turns on
+`/join-as <name>`, which adds pretend roommates so you can try splits with one
+Discord account. Set it back to `false` for real use.
