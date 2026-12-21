@@ -5,7 +5,8 @@ from dataclasses import dataclass
 
 from core.errors import GroceryError
 from core.items import clean_item_name, find_item, priced_total, unpriced
-from core.models import Item, Person, SplitType
+from core.models import Item, Person, SplitType, Trip
+from core.splitting import TripBreakdown, calculate_trip
 from storage.store import Storage
 
 MAX_PERSON_NAME_LENGTH = 32
@@ -57,6 +58,13 @@ class ShoppingList:
     @property
     def unpriced(self) -> list[Item]:
         return unpriced(self.items)
+
+
+@dataclass(frozen=True)
+class TripReport:
+    trip: Trip
+    breakdown: TripBreakdown
+    people: dict[int, Person]
 
 
 class GroceryService:
@@ -182,6 +190,42 @@ class GroceryService:
         split_type, members = self._resolve_split(group_id, actor, split)
         self._storage.set_item_split(item.id, split_type, members)
         return self._storage.get_item(item.id)
+
+    # --- Paying ---
+
+    def record_payment(self, group_id: int, payer: Person) -> TripReport:
+        """Someone bought everything on the list: create the trip and its debts."""
+        items = self._storage.open_items(group_id)
+        breakdown = calculate_trip(items, payer.id)  # refuses unpriced items or an empty list
+        trip = self._storage.create_trip(
+            group_id, payer.id, breakdown.total_cents, [item.id for item in items], breakdown.debts
+        )
+        return self._report(group_id, trip)
+
+    def last_trip(self, group_id: int) -> TripReport:
+        trip = self._storage.last_trip(group_id)
+        if trip is None:
+            raise GroceryError("No trips yet. After buying the groceries, run /paid.")
+        return self._report(group_id, trip)
+
+    def undo_last_payment(self, group_id: int) -> TripReport:
+        """Undo the latest /paid, as long as none of its debts were paid back."""
+        report = self.last_trip(group_id)
+        if any(debt.settled for debt in report.trip.debts):
+            raise GroceryError(
+                "Some of the last trip's debts were already settled, so it can't be undone."
+            )
+        self._storage.delete_trip(report.trip.id)
+        return report
+
+    def _report(self, group_id: int, trip: Trip) -> TripReport:
+        """A trip plus its breakdown, recalculated from the saved items and splits.
+
+        Bought items can't be changed any more, so this always matches the
+        debts saved when the trip was created.
+        """
+        people = {person.id: person for person in self._storage.list_people(group_id)}
+        return TripReport(trip=trip, breakdown=calculate_trip(trip.items, trip.paid_by), people=people)
 
     # --- Helpers ---
 
