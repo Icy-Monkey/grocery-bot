@@ -3,7 +3,7 @@
 import pytest
 
 from core.errors import GroceryError
-from services.grocery import SplitRequest
+from services.grocery import PersonRef, SplitRequest
 
 SERVER_ID = 111222333444555666
 
@@ -68,3 +68,58 @@ def test_undo_puts_items_back_and_removes_debts(service, group, people):
     assert [item.name for item in service.shopping_list(group).items] == ["milk"]
     with pytest.raises(GroceryError, match="No trips yet"):
         service.last_trip(group)
+
+
+# --- Balances and settling ---
+
+
+def test_balances_net_across_trips(service, group, people):
+    """Sam owes Jackson $10, Jackson owes Sam $4: Sam owes Jackson $6."""
+    jackson, sam, _ = people
+    only_sam = SplitRequest(everyone=False, people=(PersonRef(name="Sam"),))
+    only_jackson = SplitRequest(everyone=False, include_me=True)
+    service.add_items(group, jackson, ["steak"], 1000, only_sam)
+    service.record_payment(group, payer=jackson)
+    service.add_items(group, jackson, ["soap"], 400, only_jackson)
+    service.record_payment(group, payer=sam)
+
+    report = service.balances(group)
+
+    assert [(b.debtor_id, b.creditor_id, b.amount_cents) for b in report.balances] == [
+        (sam.id, jackson.id, 600)
+    ]
+
+
+def test_settle_clears_both_directions(service, group, people):
+    jackson, sam, alex = people
+    service.add_items(group, jackson, ["milk"], 900, SplitRequest())
+    service.record_payment(group, payer=sam)
+
+    result = service.settle(group, jackson, PersonRef(name="Sam"))
+
+    assert result.other == sam
+    assert (result.balance.debtor_id, result.balance.amount_cents) == (jackson.id, 300)
+    remaining = service.balances(group).balances
+    assert [(b.debtor_id, b.creditor_id) for b in remaining] == [(alex.id, sam.id)]
+
+
+def test_settle_when_nothing_is_owed(service, group, people):
+    jackson, *_ = people
+    with pytest.raises(GroceryError, match="already square"):
+        service.settle(group, jackson, PersonRef(name="Sam"))
+
+
+def test_cannot_settle_with_yourself(service, group, people):
+    jackson, *_ = people
+    with pytest.raises(GroceryError, match="yourself"):
+        service.settle(group, jackson, PersonRef(name="Jackson"))
+
+
+def test_undo_is_refused_after_settling(service, group, people):
+    jackson, sam, _ = people
+    service.add_items(group, jackson, ["milk"], 900, SplitRequest())
+    service.record_payment(group, payer=sam)
+    service.settle(group, jackson, PersonRef(name="Sam"))
+
+    with pytest.raises(GroceryError, match="already settled"):
+        service.undo_last_payment(group)

@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from core.balances import Balance, balance_between, net_balances
 from core.errors import GroceryError
 from core.items import clean_item_name, find_item, priced_total, unpriced
 from core.models import Item, Person, SplitType, Trip
@@ -65,6 +66,19 @@ class TripReport:
     trip: Trip
     breakdown: TripBreakdown
     people: dict[int, Person]
+
+
+@dataclass(frozen=True)
+class BalanceReport:
+    balances: tuple[Balance, ...]
+    people: dict[int, Person]
+
+
+@dataclass(frozen=True)
+class SettleResult:
+    other: Person
+    balance: Balance | None  # the net amount before settling; None if they were even
+    debts_settled: int
 
 
 class GroceryService:
@@ -226,6 +240,25 @@ class GroceryService:
         """
         people = {person.id: person for person in self._storage.list_people(group_id)}
         return TripReport(trip=trip, breakdown=calculate_trip(trip.items, trip.paid_by), people=people)
+
+    # --- Balances ---
+
+    def balances(self, group_id: int) -> BalanceReport:
+        """Who owes whom across all unsettled trips, netted per pair."""
+        balances = net_balances(self._storage.unsettled_debts(group_id))
+        people = {person.id: person for person in self._storage.list_people(group_id)}
+        return BalanceReport(balances=tuple(balances), people=people)
+
+    def settle(self, group_id: int, actor: Person, ref: PersonRef) -> SettleResult:
+        """Mark everything between the actor and someone else as paid back."""
+        other = self.resolve_person(group_id, ref)
+        if other.id == actor.id:
+            raise GroceryError("You can't settle up with yourself. Name the person you paid or who paid you.")
+        balance = balance_between(self._storage.unsettled_debts(group_id), actor.id, other.id)
+        settled = self._storage.settle_debts_between(group_id, actor.id, other.id)
+        if settled == 0:
+            raise GroceryError(f"You and {other.display_name} are already square. Nothing to settle.")
+        return SettleResult(other=other, balance=balance, debts_settled=settled)
 
     # --- Helpers ---
 
