@@ -1,0 +1,71 @@
+"""Reads the app's settings from the .env file.
+
+This is the only place in the project that knows where settings come from.
+Everything else asks for a Settings object. See docs/decisions/0001 and 0002.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Settings:
+    """All settings the app needs, already checked and converted."""
+
+    discord_token: str
+    database_path: str
+    enable_test_commands: bool
+
+
+def parse_env_file(path: Path) -> dict[str, str]:
+    """Read KEY=value lines from a file into a dictionary.
+
+    Skips blank lines and lines starting with #. Splits at the first = only,
+    so a value may itself contain =. Removes matching quotes around a value.
+    """
+    values: dict[str, str] = {}
+    for line_number, raw_line in enumerate(path.read_text().splitlines(), start=1):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            raise ValueError(f"{path}, line {line_number}: expected KEY=value, got {line!r}")
+        key, value = line.split("=", 1)
+        values[key.strip()] = _strip_quotes(value.strip())
+    return values
+
+
+def load_settings(env_path: Path = Path(".env")) -> Settings:
+    """Load and check the settings from the .env file."""
+    if not env_path.exists():
+        raise FileNotFoundError(
+            f"No settings file at {env_path}. Copy .env.example to .env and fill it in."
+        )
+    values = parse_env_file(env_path)
+
+    token = values.get("DISCORD_TOKEN", "")
+    if not token:
+        raise ValueError("DISCORD_TOKEN is missing from .env. Add your bot's token.")
+
+    return Settings(
+        discord_token=token,
+        database_path=values.get("DATABASE_PATH", "grocery.db"),
+        enable_test_commands=_parse_bool(values.get("ENABLE_TEST_COMMANDS", "false")),
+    )
+
+
+def _strip_quotes(value: str) -> str:
+    """Turn "abc" or 'abc' into abc. Leave anything else unchanged."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value
+
+
+def _parse_bool(value: str) -> bool:
+    """Turn 'true'/'false' (any capitalization) into a bool. Reject anything else."""
+    lowered = value.lower()
+    if lowered == "true":
+        return True
+    if lowered == "false":
+        return False
+    raise ValueError(f"Expected true or false, got {value!r}")

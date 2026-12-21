@@ -1,0 +1,39 @@
+"""Tests for config.py. Each test writes its own small .env into a temporary folder."""
+
+import pytest
+
+from config import load_settings, parse_env_file
+
+
+def test_parse_skips_comments_and_splits_at_first_equals(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "# a comment\n"
+        "\n"
+        "DISCORD_TOKEN=abc=def==\n"
+        'DATABASE_PATH="my file.db"\n'
+    )
+
+    assert parse_env_file(env_file) == {
+        "DISCORD_TOKEN": "abc=def==",
+        "DATABASE_PATH": "my file.db",
+    }
+
+
+def test_load_settings_uses_defaults_for_optional_values(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("DISCORD_TOKEN=abc\n")
+
+    settings = load_settings(env_file)
+
+    assert settings.discord_token == "abc"
+    assert settings.database_path == "grocery.db"
+    assert settings.enable_test_commands is False
+
+
+def test_load_settings_rejects_missing_token(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("DATABASE_PATH=grocery.db\n")
+
+    with pytest.raises(ValueError, match="DISCORD_TOKEN"):
+        load_settings(env_file)
