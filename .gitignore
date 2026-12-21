@@ -1,0 +1,19 @@
+# Secrets: the real bot token lives here. Never commit it.
+.env
+
+# The project's private Python install (rebuild it from requirements.txt)
+venv/
+
+# Files Python and pytest generate automatically
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# The real database file stays on this computer only
+*.db
+
+# macOS folder-view settings
+.DS_Store
+
+# Personal Claude Code settings for this machine
+.claude/settings.local.json
