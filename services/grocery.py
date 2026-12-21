@@ -12,6 +12,8 @@ from storage.store import Storage
 
 MAX_PERSON_NAME_LENGTH = 32
 MAX_ITEMS_PER_ADD = 20
+# Words the split and person options treat specially (see bot/parsing.py).
+RESERVED_NAMES = {"me", "everyone", "all", "you"}
 
 
 # --- Inputs: how a chat adapter describes what the user typed ---
@@ -113,8 +115,13 @@ class GroceryService:
         name = " ".join(name.split())
         if not name or len(name) > MAX_PERSON_NAME_LENGTH:
             raise GroceryError(f"Names need 1 to {MAX_PERSON_NAME_LENGTH} characters.")
-        if name.casefold() in {"me", "everyone"}:
+        if name.casefold() in RESERVED_NAMES:
             raise GroceryError(f"'{name}' has a special meaning in commands. Pick another name.")
+        if "," in name or name.startswith(("@", "#", "<")):
+            raise GroceryError(
+                "Names can't contain commas or start with @, # or <, because those "
+                "have special meanings in commands. Pick another name."
+            )
         if self._storage.find_person_by_name(group_id, name):
             raise GroceryError(f"Someone named {name} is already in the group. Try another name.")
         person = self._storage.add_person(group_id, name)

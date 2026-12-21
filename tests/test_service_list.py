@@ -42,7 +42,7 @@ def test_joining_twice_is_refused(service, group, jackson):
 
 
 def test_join_as_rejects_special_and_taken_names(service, group, jackson):
-    for bad in ["me", "Everyone", "jackson", "", "x" * 33]:
+    for bad in ["me", "Everyone", "all", "jackson", "", "x" * 33, "@everyone", "Sam, Jr", "#7", "<@1>"]:
         with pytest.raises(GroceryError):
             service.join_as(group, bad)
 
