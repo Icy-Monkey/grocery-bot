@@ -1,0 +1,51 @@
+"""When is a weekly reminder due? Pure date math, no Discord or storage."""
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from core.errors import GroceryError
+
+CATCH_UP = timedelta(hours=24)  # if the bot was offline at the time, still post within a day
+DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+
+@dataclass(frozen=True)
+class ReminderSchedule:
+    weekday: int  # 0 = Monday
+    hour: int  # 0-23, in `timezone`
+    timezone: str  # IANA name, e.g. "America/New_York"
+
+
+def parse_timezone(name: str) -> str:
+    """Check a timezone name like 'America/New_York' and return it."""
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise GroceryError(
+            f"'{name}' isn't a timezone I know. Use a name like America/New_York, "
+            "Europe/London or UTC."
+        ) from None
+    return name
+
+
+def latest_scheduled_time(schedule: ReminderSchedule, now: datetime) -> datetime:
+    """The most recent moment (at or before `now`) the reminder was scheduled for, in UTC."""
+    zone = ZoneInfo(schedule.timezone)
+    local_now = now.astimezone(zone)
+    days_back = (local_now.weekday() - schedule.weekday) % 7
+    day = local_now.date() - timedelta(days=days_back)
+    scheduled = datetime(day.year, day.month, day.day, schedule.hour, tzinfo=zone)
+    if scheduled > local_now:  # today is the day, but the hour hasn't come yet
+        scheduled -= timedelta(days=7)
+        scheduled = datetime(scheduled.year, scheduled.month, scheduled.day, schedule.hour, tzinfo=zone)
+    return scheduled.astimezone(timezone.utc)
+
+
+def is_due(schedule: ReminderSchedule, now: datetime, last_sent: datetime | None) -> bool:
+    """Due if the latest scheduled time has passed (within the catch-up window)
+    and nothing was sent since then."""
+    scheduled = latest_scheduled_time(schedule, now)
+    if now - scheduled > CATCH_UP:
+        return False
+    return last_sent is None or last_sent < scheduled
