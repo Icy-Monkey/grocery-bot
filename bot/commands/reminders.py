@@ -1,6 +1,7 @@
 """Weekly check-ins: /reminders on, /reminders off, /reminders status."""
 
 from datetime import datetime, timezone
+from functools import cache
 from typing import Literal
 from zoneinfo import available_timezones
 
@@ -14,9 +15,15 @@ from services.grocery import GroceryService
 Day = Literal["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
 
 
+@cache
+def _all_timezones() -> tuple[str, ...]:
+    """Every timezone name, sorted. Read from disk once (it takes ~15 ms), not per keystroke."""
+    return tuple(sorted(available_timezones()))
+
+
 async def timezone_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
     typed = current.casefold().replace(" ", "_")
-    matches = sorted(name for name in available_timezones() if typed in name.casefold())
+    matches = [name for name in _all_timezones() if typed in name.casefold()]
     return [app_commands.Choice(name=name, value=name) for name in matches[:MAX_CHOICES]]
 
 
