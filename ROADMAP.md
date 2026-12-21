@@ -10,6 +10,11 @@ Each task has a test in `tests/test_roadmap.py`, switched off with
 4. Write the code until it passes, then run all of `pytest`.
 5. Commit, and merge the branch when you're happy.
 
+Every one of these tests has been checked: quick solutions to tasks 1–9
+made all of them pass together (with the existing tests), and were then
+deleted so you can write your own. So if a test seems impossible, it isn't;
+re-read it, or ask for a hint.
+
 Tasks go roughly from easy to hard. Each says which layers it touches, so
 you practise the layer rules (see `CLAUDE.md`). Ask Claude for hints, not
 answers, if you want the practice.
