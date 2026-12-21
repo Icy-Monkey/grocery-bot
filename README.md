@@ -36,4 +36,23 @@ cp .env.example .env
 pytest
 ```
 
-Running the bot itself comes in a later step.
+## Create the Discord bot (one time)
+
+1. Go to the [Discord Developer Portal](https://discord.com/developers/applications)
+   and click **New Application**. Name it (e.g. "Grocery Bot").
+2. Open the **Bot** tab and click **Reset Token**. Copy the token into `.env`
+   as `DISCORD_TOKEN=...`. Treat it like a password: anyone with it controls the bot.
+3. Open **OAuth2 → URL Generator**. Tick the scopes `bot` and
+   `applications.commands`, then under bot permissions tick **Send Messages**.
+4. Open the generated URL in your browser and add the bot to your server.
+
+## Run the bot
+
+```bash
+source venv/bin/activate
+python3 -m bot
+```
+
+When it prints `Logged in as ...`, type `/ping` in your server. The bot replies
+`pong`. Press `Ctrl+C` to stop it. New or changed commands can take a minute
+to appear in Discord, and restarting the Discord app makes them show up sooner.
