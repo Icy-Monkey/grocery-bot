@@ -180,3 +180,21 @@ def settled(result: SettleResult, actor: Person) -> str:
     if balance.debtor_id == actor.id:
         return f"✅ Settled up: {name(actor)} paid {other} back {amount}."
     return f"✅ Settled up: {other} paid {name(actor)} back {amount}."
+
+
+QUICK_START = (
+    "**Quick start:** 1) everyone runs `/join` · 2) `/add milk` (prices optional) · "
+    "3) whoever shops runs `/paid` · 4) `/balance` shows who owes whom, `/settle` clears it"
+)
+
+
+def help_text(commands: Sequence[tuple[str, str]]) -> str:
+    """The /help message, from (name, description) pairs of every registered command."""
+    lines = ["🛒 **Grocery Bot**", QUICK_START, ""]
+    lines += [f"`/{command}` · {description}" for command, description in commands]
+    lines.append("")
+    lines.append(
+        "Tips: name several items with commas (`/add milk, eggs`). "
+        "In `split`, use `me`, `everyone`, or names (`split:Sam, Alex`)."
+    )
+    return "\n".join(lines)

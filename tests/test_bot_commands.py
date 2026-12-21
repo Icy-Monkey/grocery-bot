@@ -254,3 +254,22 @@ def test_everyone_square(chat):
     chat.run("join")
 
     assert chat.run("balance").text == "✅ Everyone's square. Nobody owes anything."
+
+
+# --- Help ---
+
+
+def test_help_lists_every_command_privately(chat):
+    reply = chat.run("help")
+
+    assert reply.private
+    for command in chat.bot.tree.get_commands():
+        assert f"`/{command.name}`" in reply.text
+    assert len(reply.text) <= 2000
+
+
+def test_every_spec_command_exists(chat):
+    """Spec section 3's command table, plus /join-as in test mode."""
+    spec_commands = {"join", "add", "price", "remove", "list", "paid", "trip", "balance", "settle", "help", "join-as"}
+    registered = {command.name for command in chat.bot.tree.get_commands()}
+    assert spec_commands <= registered
