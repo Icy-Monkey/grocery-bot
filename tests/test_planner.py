@@ -122,6 +122,11 @@ def test_pantry(planner):
         planner.remove_from_pantry("olive oil")
 
 
+def test_any_kind_of_line_break_splits_steps(planner):
+    recipe_id = planner.save_recipe(RecipeForm(name="Toast", servings="2", steps="Toast it.\u2028Butter it.\r\nEat."))
+    assert planner.recipe(recipe_id).steps == "Toast it.\nButter it.\nEat."
+
+
 def test_invisible_control_characters_are_removed(planner):
     # SQLite's length() stops at a NUL character, so "\x00" looked empty to the database
     # and crashed the save. Found by the fuzz test.

@@ -150,6 +150,34 @@ def test_ingredient_headings_are_shown_as_headings_and_not_counted(app):
     assert "3 ingredients" in get(app, "/recipes").body
 
 
+def test_share_as_text_then_paste_it_back(app):
+    add_pancakes(app, ingredients="For the batter:\n1 1/2 cups flour\n2 eggs")
+    shared = get(app, "/recipes/1/text")
+    assert shared.status == 200 and shared.headers["Content-Type"] == "text/plain; charset=utf-8"
+    assert shared.headers["Content-Disposition"] == 'inline; filename="pancakes.txt"'
+    assert shared.body.startswith("# Pancakes\nServes 4\nSource: https://example.com/pancakes\n")
+    pasted = post(app, "/recipes/paste", {"text": shared.body}).body
+    assert 'value="Pancakes"' in pasted and ">For the batter:\n1 1/2 cups flour\n2 eggs</textarea>" in pasted
+
+
+def test_share_a_scaled_recipe(app):
+    add_pancakes(app)
+    assert 'href="/recipes/1/text"' in get(app, "/recipes/1").body
+    assert 'href="/recipes/1/text?servings=8"' in get(app, "/recipes/1", servings=8).body
+    scaled = get(app, "/recipes/1/text", servings=8).body
+    assert "Serves 8" in scaled and "- 3 cups flour" in scaled
+    assert get(app, "/recipes/1/text", servings="0").status == 400
+    assert get(app, "/recipes/99/text").status == 404
+
+
+@pytest.mark.parametrize("name, filename", [
+    ("Crème Brûlée!", "creme-brulee.txt"), ("🥕🥕", "recipe.txt"), ('Say "hi"; X: y', "say-hi-x-y.txt"),
+])
+def test_shared_file_names_are_safe(app, name, filename):
+    add_pancakes(app, name=name)
+    assert get(app, "/recipes/1/text").headers["Content-Disposition"] == f'inline; filename="{filename}"'
+
+
 def test_paste_fills_in_the_form(app):
     response = post(app, "/recipes/paste", {"text": "Toast\nServes 2\n\n2 slices bread\n\nToast it."})
     assert response.status == 200

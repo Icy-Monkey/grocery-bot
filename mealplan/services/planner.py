@@ -13,7 +13,7 @@ from mealplan.core.errors import MealPlanError
 from mealplan.core.export import checklist, grocery_bot_commands
 from mealplan.core.ingredients import check_ingredient_lines
 from mealplan.core.models import PlannedMeal, Recipe
-from mealplan.core.recipe_text import parse_recipe_text
+from mealplan.core.recipe_text import parse_recipe_text, recipe_to_text
 from mealplan.core.scaling import MAX_SERVINGS, check_servings, scaled_lines
 from mealplan.core.shopping import ShoppingList, build_shopping_list
 from mealplan.core.weeks import week_days, week_label, week_start
@@ -142,6 +142,11 @@ class Planner:
             source=draft.source,
         )
 
+    def recipe_text(self, recipe_id: int, servings_text: str | None = None) -> str:
+        """The recipe as text to share, which the paste box reads back. Scaled if asked."""
+        scaled = self.scaled(recipe_id, servings_text)
+        return recipe_to_text(replace(scaled.recipe, servings=scaled.servings, ingredient_lines=tuple(scaled.lines)))
+
     def scaled(self, recipe_id: int, servings_text: str | None = None) -> ScaledRecipe:
         recipe = self.recipe(recipe_id)
         servings = parse_servings(servings_text) if servings_text else recipe.servings
@@ -240,5 +245,6 @@ def _visible(text: str) -> str:
 
 
 def _clean_text(text: str) -> str:
-    """Browsers send line breaks as \\r\\n; keep plain \\n, and no trailing spaces."""
-    return "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")).strip()
+    """One kind of line break: browsers send \\r\\n, and some text has \\u2028
+    (splitlines knows them all). No trailing spaces."""
+    return "\n".join(line.rstrip() for line in text.splitlines()).strip()

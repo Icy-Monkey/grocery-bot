@@ -1,14 +1,18 @@
-"""Turning pasted recipe text into a draft for the recipe form.
+"""Recipes as plain text: reading pasted text, and writing a recipe out to share.
 
-Works with text copied from a website or a notes app, with or without
+Pasting works with text copied from a website or a notes app, with or without
 'Ingredients' / 'Instructions' headings. The result is only a draft: the form
 shows it so a person checks it before it's saved.
+
+recipe_to_text writes the other way, in a format the paste box reads back
+exactly (tests/test_share_text.py checks that on hundreds of random recipes).
 """
 
 import re
 from dataclasses import dataclass, field
 
 from mealplan.core.errors import MealPlanError
+from mealplan.core.models import Recipe
 from mealplan.core.quantities import parse_leading
 
 MAX_TEXT = 20_000
@@ -116,3 +120,34 @@ def _tidy_paragraphs(lines: list[str]) -> list[str]:
     while tidy and not tidy[-1]:
         tidy.pop()
     return tidy
+
+
+def tidy_steps(steps: str) -> str:
+    """Steps the way pasting keeps them: no indentation, no spaces at line ends,
+    at most one blank line in a row, none at either end."""
+    return "\n".join(_tidy_paragraphs([line.strip() for line in steps.splitlines()]))
+
+
+def recipe_to_text(recipe: Recipe) -> str:
+    """The recipe as plain text (Markdown) that parse_recipe_text reads back the same.
+
+    For sharing: a friend pastes it into their own planner. Every line gets a
+    prefix the parser removes again ('# ', '- ', '1. '), so no line can be read
+    as something else: an ingredient called 'Method' stays an ingredient
+    instead of starting the steps, and a step that's only a web address doesn't
+    become the source. Steps come back tidied (see tidy_steps).
+    """
+    lines = [f"# {recipe.name}", f"Serves {recipe.servings}"]
+    if recipe.source:
+        lines.append(f"Source: {recipe.source}")
+    lines += ["", "## Ingredients", *(f"- {line}" for line in recipe.ingredient_lines)]
+    steps = tidy_steps(recipe.steps)
+    if steps:
+        lines += ["", "## Steps"]
+        number = 0
+        for line in steps.split("\n"):
+            if line:
+                number += 1
+                line = f"{number}. {line}"
+            lines.append(line)
+    return "\n".join(lines) + "\n"

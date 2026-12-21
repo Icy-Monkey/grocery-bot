@@ -18,6 +18,7 @@ import hmac
 import logging
 import re
 import secrets
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
@@ -95,6 +96,7 @@ class App:
             ("GET", R(r"/recipes/(\d{1,9})"), self.recipe_view),
             ("POST", R(r"/recipes/(\d{1,9})"), self.recipe_update),
             ("GET", R(r"/recipes/(\d{1,9})/edit"), self.recipe_edit),
+            ("GET", R(r"/recipes/(\d{1,9})/text"), self.recipe_text),
             ("GET", R(r"/recipes/(\d{1,9})/delete"), self.recipe_delete_confirm),
             ("POST", R(r"/recipes/(\d{1,9})/delete"), self.recipe_delete),
             ("GET", R(r"/shopping"), self.shopping),
@@ -226,6 +228,15 @@ class App:
             return html(pages.recipe_form_page(form, self.csrf_token, recipe_id=recipe_id, error=str(error)), 422)
         return redirect(f"/recipes/{recipe_id}?notice=saved")
 
+    def recipe_text(self, request: Request, recipe_id: int) -> Response:
+        recipe = self._recipe(recipe_id)
+        text = self.planner.recipe_text(recipe_id, request.query.get("servings") or None)
+        headers = {
+            "Content-Type": "text/plain; charset=utf-8",  # shown as text, never run as a page (nosniff)
+            "Content-Disposition": f'inline; filename="{_filename(recipe.name)}.txt"',
+        }
+        return Response(200, text, headers)
+
     def recipe_delete_confirm(self, request: Request, recipe_id: int) -> Response:
         recipe = self._recipe(recipe_id)
         return html(pages.delete_page(recipe, self.planner.times_planned(recipe_id), self.csrf_token))
@@ -279,6 +290,12 @@ def _recipe_form(request: Request) -> RecipeForm:
         name=form.get("name", ""), servings=form.get("servings", ""), ingredients=form.get("ingredients", ""),
         steps=form.get("steps", ""), source=form.get("source", ""),
     )
+
+
+def _filename(name: str) -> str:
+    """'Crème Brûlée!' -> 'creme-brulee': safe inside a header and on any computer."""
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", plain.lower())[:60].strip("-") or "recipe"
 
 
 def _day_or_none(text: str | None) -> date | None:

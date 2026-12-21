@@ -3,7 +3,8 @@
 import pytest
 
 from mealplan.core.errors import MealPlanError
-from mealplan.core.recipe_text import parse_recipe_text
+from mealplan.core.models import Recipe
+from mealplan.core.recipe_text import parse_recipe_text, recipe_to_text, tidy_steps
 
 WITH_HEADINGS = """
 # Weeknight Chili
@@ -78,3 +79,25 @@ def test_odd_amounts_do_not_stop_the_import():
 def test_empty_or_huge_text_is_refused(text):
     with pytest.raises(MealPlanError):
         parse_recipe_text(text)
+
+
+def test_a_recipe_written_out_as_text():
+    chili = Recipe(
+        id=1, name="Weeknight Chili", servings=6, ingredient_lines=("1 lb ground beef", "For the toppings:", "1 cup cheddar"),
+        steps="Brown the beef.\nSimmer.\n\nServe hot.", source="Sam's notebook",
+    )
+    assert recipe_to_text(chili) == (
+        "# Weeknight Chili\nServes 6\nSource: Sam's notebook\n\n"
+        "## Ingredients\n- 1 lb ground beef\n- For the toppings:\n- 1 cup cheddar\n\n"
+        "## Steps\n1. Brown the beef.\n2. Simmer.\n\n3. Serve hot.\n"
+    )
+    draft = parse_recipe_text(recipe_to_text(chili))
+    assert (draft.name, draft.servings, draft.source, draft.steps) == ("Weeknight Chili", 6, "Sam's notebook", chili.steps)
+    assert draft.ingredient_lines == list(chili.ingredient_lines)
+
+
+def test_tidy_steps():
+    assert tidy_steps("  Mix.  \n\n\n\n   Bake.\n\n") == "Mix.\n\nBake."
+    assert tidy_steps("one\u2028two") == "one\ntwo"
+    assert tidy_steps(tidy_steps(" a\n\n\n b ")) == tidy_steps(" a\n\n\n b ")  # tidying twice changes nothing
+

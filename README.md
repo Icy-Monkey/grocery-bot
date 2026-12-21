@@ -25,7 +25,7 @@ on first start). Stop it with Ctrl-C.
 | Page | What you can do |
 |---|---|
 | **Plan** | See a week (Monday to Sunday), add recipes to days for any number of people, move between weeks |
-| **Recipes** | Add, edit, delete and search recipes. **Paste** a recipe from a website or notes and it fills in the form. Scale any recipe ("make it for 6"). See how each ingredient line was read |
+| **Recipes** | Add, edit, delete and search recipes. **Paste** a recipe from a website or notes and it fills in the form. Scale any recipe ("make it for 6"). **Share as text**: a friend pastes it into their own planner. See how each ingredient line was read |
 | **Shopping** | The week's ingredients, added up and rounded up to what you can buy; a "you probably have" section; `/add` lines for the grocery bot; a plain checklist |
 | **Pantry** | Things you always have (salt, oil...), shown separately on the list |
 

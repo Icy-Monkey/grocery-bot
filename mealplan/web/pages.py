@@ -125,6 +125,7 @@ def recipe_page(
         if scaled.is_scaled
         else ""
     )
+    share_query = f"?servings={scaled.servings}" if scaled.is_scaled else ""
     lines = "".join(
         f'<li class="group">{e(line)}</li>' if is_heading(line) else f"<li>{e(line)}</li>" for line in scaled.lines
     ) or '<li class="muted">No ingredients yet.</li>'
@@ -135,6 +136,7 @@ def recipe_page(
     )
     body = (
         f'<div class="toolbar"><h1 style="margin:0">{e(recipe.name)}</h1><span class="spacer"></span>'
+        f'<a class="button secondary" href="/recipes/{recipe.id}/text{share_query}">Share as text</a>'
         f'<a class="button secondary" href="/recipes/{recipe.id}/edit">Edit</a>'
         f'<a class="button secondary" href="/recipes/{recipe.id}/delete">Delete</a></div>'
         f'<p class="muted">{meta}</p>{scaled_note}'
