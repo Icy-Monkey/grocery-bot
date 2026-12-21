@@ -1,0 +1,49 @@
+"""Tests for core/balances.py: netting debts between people."""
+
+from core.balances import Balance, balance_between, net_balances
+from core.models import Debt
+
+JACKSON, SAM, ALEX = 1, 2, 3
+
+
+def debt(debtor, creditor, cents, settled=False, debt_id=0):
+    return Debt(debt_id, trip_id=1, debtor_id=debtor, creditor_id=creditor,
+                amount_cents=cents, settled=settled)
+
+
+def test_spec_example_nets_out():
+    """Sam owes Jackson $10 and Jackson owes Sam $4: Sam owes Jackson $6."""
+    debts = [debt(SAM, JACKSON, 1000), debt(JACKSON, SAM, 400)]
+
+    assert net_balances(debts) == [Balance(debtor_id=SAM, creditor_id=JACKSON, amount_cents=600)]
+
+
+def test_debts_add_up_across_trips():
+    debts = [debt(SAM, JACKSON, 334), debt(SAM, JACKSON, 500)]
+
+    assert net_balances(debts) == [Balance(SAM, JACKSON, 834)]
+
+
+def test_even_pairs_disappear():
+    assert net_balances([debt(SAM, JACKSON, 500), debt(JACKSON, SAM, 500)]) == []
+
+
+def test_settled_debts_are_ignored():
+    assert net_balances([debt(SAM, JACKSON, 500, settled=True)]) == []
+
+
+def test_pairs_are_netted_separately():
+    debts = [debt(JACKSON, SAM, 334), debt(ALEX, SAM, 333), debt(SAM, ALEX, 100)]
+
+    assert net_balances(debts) == [Balance(JACKSON, SAM, 334), Balance(ALEX, SAM, 233)]
+
+
+def test_nothing_owed():
+    assert net_balances([]) == []
+    assert balance_between([], JACKSON, SAM) is None
+
+
+def test_balance_between_two_people_only():
+    debts = [debt(SAM, JACKSON, 1000), debt(JACKSON, SAM, 400), debt(ALEX, JACKSON, 999)]
+
+    assert balance_between(debts, JACKSON, SAM) == Balance(SAM, JACKSON, 600)
