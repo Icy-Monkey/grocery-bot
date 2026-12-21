@@ -1,0 +1,39 @@
+# grocery-bot
+
+A Discord bot that keeps a shared grocery list for roommates, splits costs
+fairly to the cent, and tracks who owes whom.
+
+**Status:** early development (version 1 in progress). See the
+[spec](docs/specs/v1.md) for what's planned.
+
+## Project layout
+
+| Folder / file | What it's for |
+|---|---|
+| `bot/` | Discord commands and replies |
+| `core/` | Money math and list rules (plain Python) |
+| `storage/` | Saving and loading data with SQLite |
+| `tests/` | Automated tests, run with `pytest` |
+| `config.py` | Reads settings from `.env` |
+| `docs/` | The spec and notes on design decisions |
+
+## Setup
+
+You need Python 3.10 or newer.
+
+```bash
+# 1. Make a private Python environment for this project and turn it on
+python3 -m venv venv
+source venv/bin/activate
+
+# 2. Install the libraries
+pip install -r requirements.txt
+
+# 3. Create your settings file, then fill in real values
+cp .env.example .env
+
+# 4. Run the tests
+pytest
+```
+
+Running the bot itself comes in a later step.
