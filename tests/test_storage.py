@@ -324,3 +324,34 @@ def test_last_prices_come_from_the_latest_trip(storage, group_with_people):
     storage.add_item(group, "eggs", 300, SplitType.ME, jackson.id, [jackson.id])  # not bought yet
 
     assert storage.last_prices(group) == {"milk": 429}
+
+
+# --- Reminders ---
+
+
+def test_reminder_settings_round_trip(storage, group_with_people):
+    from datetime import datetime, timezone
+
+    from core.reminders import ReminderSchedule
+
+    group, *_ = group_with_people
+    storage.set_reminder(group, 777, 6, 18, "America/New_York", "2026-12-20T10:00:00Z")
+    storage.set_reminder(group, 888, 0, 9, "UTC", "2026-12-20T11:00:00Z")  # change replaces
+
+    [reminder] = storage.all_reminders()
+    assert reminder.channel_id == 888
+    assert reminder.schedule == ReminderSchedule(weekday=0, hour=9, timezone="UTC")
+    assert reminder.last_sent == datetime(2026, 12, 20, 11, tzinfo=timezone.utc)
+
+    storage.mark_reminder_sent(group, "2026-12-21T09:00:00Z")
+    assert storage.get_reminder(group).last_sent.day == 21
+    assert storage.delete_reminder(group) and storage.get_reminder(group) is None
+    assert not storage.delete_reminder(group)
+
+
+def test_database_refuses_bad_reminder_times(storage, group_with_people):
+    group, *_ = group_with_people
+    with pytest.raises(sqlite3.IntegrityError):
+        storage.set_reminder(group, 1, 7, 18, "UTC", "2026-12-20T10:00:00Z")
+    with pytest.raises(sqlite3.IntegrityError):
+        storage.set_reminder(group, 1, 6, 24, "UTC", "2026-12-20T10:00:00Z")

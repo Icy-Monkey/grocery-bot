@@ -7,9 +7,11 @@ return plain Python values and core/ data types, never database rows.
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from core.models import Debt, Item, Payment, Person, SplitType, Trip
+from core.reminders import Reminder, ReminderSchedule
 from storage.database import connect, migrate
 
 @dataclass(frozen=True)
@@ -354,6 +356,43 @@ class Storage:
             for row in rows
         ]
 
+    # --- Reminders ---
+
+    def set_reminder(
+        self, group_id: int, channel_id: int, weekday: int, hour: int, timezone: str, last_sent_at: str
+    ) -> None:
+        """Turn on (or change) a group's weekly reminder."""
+        with self._connection:
+            self._connection.execute(
+                "INSERT INTO reminders (group_id, channel_id, weekday, hour, timezone, last_sent_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT (group_id) DO UPDATE SET channel_id = excluded.channel_id,"
+                " weekday = excluded.weekday, hour = excluded.hour, timezone = excluded.timezone,"
+                " last_sent_at = excluded.last_sent_at",
+                (group_id, channel_id, weekday, hour, timezone, last_sent_at),
+            )
+
+    def delete_reminder(self, group_id: int) -> bool:
+        with self._connection:
+            cursor = self._connection.execute("DELETE FROM reminders WHERE group_id = ?", (group_id,))
+        return cursor.rowcount > 0
+
+    def get_reminder(self, group_id: int) -> Reminder | None:
+        row = self._connection.execute(
+            "SELECT * FROM reminders WHERE group_id = ?", (group_id,)
+        ).fetchone()
+        return _to_reminder(row) if row else None
+
+    def all_reminders(self) -> list[Reminder]:
+        rows = self._connection.execute("SELECT * FROM reminders ORDER BY group_id").fetchall()
+        return [_to_reminder(row) for row in rows]
+
+    def mark_reminder_sent(self, group_id: int, sent_at: str) -> None:
+        with self._connection:
+            self._connection.execute(
+                "UPDATE reminders SET last_sent_at = ? WHERE group_id = ?", (sent_at, group_id)
+            )
+
     def _load_debts(self, condition: str, params: tuple) -> list[Debt]:
         """Load debts matching a WHERE condition (a fixed string from this file)."""
         rows = self._connection.execute(
@@ -390,6 +429,16 @@ class Storage:
         for split in split_rows:
             splits[split["item_id"]].append(split["person_id"])
         return [_to_item(row, splits[row["id"]]) for row in rows]
+
+
+def _to_reminder(row: sqlite3.Row) -> Reminder:
+    last = row["last_sent_at"]
+    return Reminder(
+        group_id=row["group_id"],
+        channel_id=row["channel_id"],
+        schedule=ReminderSchedule(weekday=row["weekday"], hour=row["hour"], timezone=row["timezone"]),
+        last_sent=datetime.fromisoformat(last.replace("Z", "+00:00")) if last else None,
+    )
 
 
 def _to_item(row: sqlite3.Row, split_among: list[int]) -> Item:

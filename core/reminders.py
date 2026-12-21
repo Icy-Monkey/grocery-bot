@@ -17,6 +17,16 @@ class ReminderSchedule:
     timezone: str  # IANA name, e.g. "America/New_York"
 
 
+@dataclass(frozen=True)
+class Reminder:
+    """A group's weekly reminder setting."""
+
+    group_id: int
+    channel_id: int  # where to post
+    schedule: ReminderSchedule
+    last_sent: datetime | None  # UTC
+
+
 def parse_timezone(name: str) -> str:
     """Check a timezone name like 'America/New_York' and return it."""
     try:
