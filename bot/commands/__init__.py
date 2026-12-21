@@ -2,7 +2,7 @@
 
 from discord import app_commands
 
-from bot.commands import general, members, shopping
+from bot.commands import general, members, paying, shopping
 from config import Settings
 from services.grocery import GroceryService
 
@@ -14,3 +14,4 @@ def register_commands(
     general.register(tree)
     members.register(tree, service, test_commands=settings.enable_test_commands)
     shopping.register(tree, service)
+    paying.register(tree, service)

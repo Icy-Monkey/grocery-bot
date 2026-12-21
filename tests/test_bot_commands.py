@@ -166,3 +166,59 @@ def test_item_autocomplete_shows_numbers_and_who_shares(chat):
         ("#1 chips (Jackson only)", "#1"),
         ("#2 chips (Sam only)", "#2"),
     ]
+
+
+# --- Paying ---
+
+
+def _jackson_sam_alex_with_milk(chat):
+    chat.run("join")
+    chat.run("join-as", name="Sam")
+    chat.run("join-as", name="Alex")
+    chat.run("add", item="milk", price="10")
+
+
+def test_paid_by_someone_else_shows_who_owes_what(chat):
+    _jackson_sam_alex_with_milk(chat)
+
+    reply = chat.run("paid", by="Sam")
+
+    assert reply.text.splitlines()[:4] == [
+        "🧾 **Sam paid $10.00** for 1 item. The list is now empty.",
+        "• Jackson owes Sam **$3.34**",
+        "• Alex owes Sam **$3.33**",
+        "Sam's own share was $3.33.",
+    ]
+    assert chat.run("list").text == "The list is empty. Add something with `/add milk`."
+
+
+def test_paid_refuses_unpriced_items(chat):
+    chat.run("join")
+    chat.run("add", item="milk")
+
+    reply = chat.run("paid")
+
+    assert reply.text == "Milk has no price yet. Use `/price milk 3.99`."
+    assert reply.private
+
+
+def test_trip_breakdown(chat):
+    _jackson_sam_alex_with_milk(chat)
+    chat.run("paid", by="Sam")
+
+    lines = chat.run("trip").text.splitlines()
+
+    assert lines[0].startswith("🧾 **Last trip:** Sam paid **$10.00** on ")
+    assert lines[1] == "`#1` **milk** · $10.00 · Jackson $3.34, Sam $3.33, Alex $3.33"
+    assert lines[2] == "**Each person's share:** Jackson $3.34 · Sam $3.33 · Alex $3.33"
+    assert lines[3] == "**Owed to Sam:** Jackson $3.34 · Alex $3.33"
+
+
+def test_undo_paid(chat):
+    _jackson_sam_alex_with_milk(chat)
+    chat.run("paid")
+
+    reply = chat.run("undo-paid")
+
+    assert reply.text == "↩️ Undid Jackson's $10.00 payment. 1 item is back on the list and its debts are gone."
+    assert "**milk**" in chat.run("list").text

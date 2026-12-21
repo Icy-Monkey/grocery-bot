@@ -7,7 +7,7 @@ from discord.utils import escape_markdown
 
 from core.models import Item, Person, SplitType
 from core.money import format_cents
-from services.grocery import JoinResult, ShoppingList
+from services.grocery import JoinResult, ShoppingList, TripReport
 
 MAX_MESSAGE_LENGTH = 2000  # Discord's limit for one message
 
@@ -95,3 +95,64 @@ def shopping_list(shopping: ShoppingList) -> str:
         footer += f" · {missing} item{'s' if missing != 1 else ''} still need{'s' if missing == 1 else ''} a price (`/price`)"
     lines.append(footer)
     return "\n".join(lines)
+
+
+def _person(report_people: Mapping[int, Person], person_id: int) -> str:
+    person = report_people.get(person_id)
+    return name(person) if person else "someone who left"
+
+
+def paid(report: TripReport) -> str:
+    trip, people = report.trip, report.people
+    payer = _person(people, trip.paid_by)
+    count = len(trip.items)
+    lines = [
+        f"🧾 **{payer} paid {format_cents(trip.total_cents)}** for {count} "
+        f"item{'s' if count != 1 else ''}. The list is now empty."
+    ]
+    if report.breakdown.debts:
+        lines += [
+            f"• {_person(people, debtor)} owes {payer} **{format_cents(cents)}**"
+            for debtor, cents in report.breakdown.debts.items()
+        ]
+    else:
+        lines.append(f"Nobody owes {payer} anything for this trip.")
+    own_share = report.breakdown.shares.get(trip.paid_by, 0)
+    if own_share:
+        lines.append(f"{payer}'s own share was {format_cents(own_share)}.")
+    lines.append("Details: `/trip` · Running totals: `/balance` · Mistake? `/undo-paid`")
+    return "\n".join(lines)
+
+
+def trip_details(report: TripReport) -> str:
+    trip, people, breakdown = report.trip, report.people, report.breakdown
+    payer = _person(people, trip.paid_by)
+    lines = [
+        f"🧾 **Last trip:** {payer} paid **{format_cents(trip.total_cents)}** "
+        f"on {trip.created_at[:10]}"
+    ]
+    for item in trip.items:
+        shares = ", ".join(
+            f"{_person(people, person_id)} {format_cents(cents)}"
+            for person_id, cents in breakdown.item_shares[item.id].items()
+        )
+        lines.append(f"`#{item.id}` **{item_name(item)}** · {format_cents(item.price_cents)} · {shares}")
+    totals = " · ".join(
+        f"{_person(people, person_id)} {format_cents(cents)}" for person_id, cents in breakdown.shares.items()
+    )
+    lines.append(f"**Each person's share:** {totals}")
+    if breakdown.debts:
+        owed = " · ".join(
+            f"{_person(people, debtor)} {format_cents(cents)}" for debtor, cents in breakdown.debts.items()
+        )
+        lines.append(f"**Owed to {payer}:** {owed}")
+    return "\n".join(lines)
+
+
+def undone(report: TripReport) -> str:
+    payer = _person(report.people, report.trip.paid_by)
+    count = len(report.trip.items)
+    return (
+        f"↩️ Undid {payer}'s {format_cents(report.trip.total_cents)} payment. "
+        f"{count} item{'s are' if count != 1 else ' is'} back on the list and its debts are gone."
+    )
