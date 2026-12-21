@@ -5,7 +5,7 @@ from fractions import Fraction as F
 import pytest
 
 from mealplan.core.errors import MealPlanError
-from mealplan.core.ingredients import check_ingredient_lines, describe, name_key, parse_ingredient
+from mealplan.core.ingredients import check_ingredient_lines, describe, is_heading, name_key, parse_ingredient
 
 
 @pytest.mark.parametrize(
@@ -81,3 +81,11 @@ def test_check_ingredient_lines():
         check_ingredient_lines(["1/0 cup sugar"])
     with pytest.raises(MealPlanError, match="at most 200"):
         check_ingredient_lines(["x" * 201])
+
+
+def test_a_line_ending_in_a_colon_is_a_heading():
+    assert is_heading("For the sauce:") and is_heading("  Topping: ")
+    assert not is_heading("2 cups flour") and not is_heading("Salt: a pinch")
+    # Headings are allowed in a recipe even though they name nothing to buy.
+    assert check_ingredient_lines(["For the dough:", "2 cups  flour", "", "Filling:"]) == [
+        "For the dough:", "2 cups flour", "Filling:"]

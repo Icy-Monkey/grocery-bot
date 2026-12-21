@@ -2,6 +2,7 @@
 
 from datetime import date, timedelta
 
+from mealplan.core.ingredients import is_heading
 from mealplan.core.models import Recipe
 from mealplan.core.quantities import format_amount
 from mealplan.services.planner import RecipeForm, ScaledRecipe, ShoppingReport, WeekPlan
@@ -88,12 +89,7 @@ def recipes_page(recipes: list[Recipe], search: str, notice: str = "") -> str:
         '<div class="shrink"><button class="secondary">Search</button></div></form>'
     )
     if recipes:
-        items = "".join(
-            f'<li><a href="/recipes/{recipe.id}"><strong>{e(recipe.name)}</strong></a>'
-            f' <span class="muted small">serves {recipe.servings} · {len(recipe.ingredient_lines)} ingredient'
-            f'{"s" if len(recipe.ingredient_lines) != 1 else ""}</span></li>'
-            for recipe in recipes
-        )
+        items = "".join(_recipe_item(recipe) for recipe in recipes)
         listing = f'<ul class="plain">{items}</ul>'
     elif search:
         listing = f'<p class="muted">No recipe names contain “{e(search)}”. <a href="/recipes">Show all</a></p>'
@@ -105,6 +101,14 @@ def recipes_page(recipes: list[Recipe], search: str, notice: str = "") -> str:
         f'<div class="card stack">{search_form}{listing}</div>'
     )
     return page("Recipes", body, active="/recipes", notice=notice)
+
+
+def _recipe_item(recipe: Recipe) -> str:
+    count = len(recipe.ingredients)  # headings like 'For the sauce:' don't count
+    return (
+        f'<li><a href="/recipes/{recipe.id}"><strong>{e(recipe.name)}</strong></a>'
+        f' <span class="muted small">serves {recipe.servings} · {count} ingredient{"s" if count != 1 else ""}</span></li>'
+    )
 
 
 def recipe_page(
@@ -121,7 +125,9 @@ def recipe_page(
         if scaled.is_scaled
         else ""
     )
-    lines = "".join(f"<li>{e(line)}</li>" for line in scaled.lines) or '<li class="muted">No ingredients yet.</li>'
+    lines = "".join(
+        f'<li class="group">{e(line)}</li>' if is_heading(line) else f"<li>{e(line)}</li>" for line in scaled.lines
+    ) or '<li class="muted">No ingredients yet.</li>'
     understood = "".join(
         f"<tr><td>{e(format_amount(i.amount)) if i.amount is not None else '—'}</td>"
         f"<td>{e(i.unit.key) if i.unit else '—'}</td><td>{e(i.name)}</td><td>{e(i.note)}</td></tr>"

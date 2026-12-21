@@ -69,13 +69,20 @@ def parse_ingredient(line: str) -> Ingredient:
     return Ingredient(line=line.strip(), amount=amount, unit=unit, name=" ".join(name.split()), note=", ".join(notes))
 
 
+def is_heading(line: str) -> bool:
+    """'For the sauce:' groups the lines under it. It's shown with the recipe,
+    but it isn't an ingredient: never bought, scaled or added up."""
+    return line.strip().endswith(":")
+
+
 def check_ingredient_lines(lines: list[str]) -> list[str]:
-    """Tidy the lines of a recipe form and check each names an ingredient."""
+    """Tidy the lines of a recipe form and check each names an ingredient (or is a heading)."""
     cleaned = [" ".join(line.split()) for line in lines if line.strip()]
     for line in cleaned:
-        ingredient = parse_ingredient(line)  # also raises on amounts like 1/0
-        if not ingredient.name:
-            raise MealPlanError(f"'{line}' has an amount but no ingredient. Write it like '2 cups flour'.")
+        if not is_heading(line):
+            ingredient = parse_ingredient(line)  # also raises on amounts like 1/0
+            if not ingredient.name:
+                raise MealPlanError(f"'{line}' has an amount but no ingredient. Write it like '2 cups flour'.")
         if len(line) > 200:
             raise MealPlanError(f"Ingredient lines can be at most 200 characters: '{line[:40]}...'")
     return cleaned

@@ -60,11 +60,8 @@ def parse_recipe_text(text: str) -> RecipeDraft:
         intro, ingredients, steps = _split_by_headings(lines)
     else:
         intro, ingredients, steps = _split_by_blocks(lines)
-    draft.ingredient_lines = [
-        _BULLET.sub("", line).strip()
-        for line in ingredients
-        if line and not line.endswith(":")  # "For the sauce:" is a subheading, not something to buy
-    ]
+    # "For the sauce:" lines are kept: the app shows them as headings and never buys them.
+    draft.ingredient_lines = [_BULLET.sub("", line).strip() for line in ingredients if line]
     step_lines = [_STEP_NUMBER.sub("", _BULLET.sub("", line)) for line in steps]
     draft.steps = "\n".join(_tidy_paragraphs(intro + ([""] if intro and step_lines else []) + step_lines))
     return draft

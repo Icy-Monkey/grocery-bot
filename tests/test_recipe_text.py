@@ -42,7 +42,8 @@ def test_recipe_with_headings():
     assert draft.name == "Weeknight Chili"
     assert draft.servings == 6
     assert draft.source == "Sam's notebook"
-    assert draft.ingredient_lines == ["1 lb ground beef", "1 onion, diced", "1 cup shredded cheddar"]
+    # "For the toppings:" is kept as a heading (shown, never bought): see is_heading.
+    assert draft.ingredient_lines == ["1 lb ground beef", "1 onion, diced", "For the toppings:", "1 cup shredded cheddar"]
     assert draft.steps == (
         "A cozy pot of chili for a cold night.\n\nBrown the beef with the onion.\nSimmer for 30 minutes."
     )

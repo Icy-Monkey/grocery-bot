@@ -42,3 +42,8 @@ def test_weeks():
     assert week_label(date(2026, 12, 14)) == "Dec 14 – 20, 2026"
     assert week_label(date(2026, 11, 30)) == "Nov 30 – Dec 6, 2026"
     assert week_label(date(2026, 12, 28)) == "Dec 28, 2026 – Jan 3, 2027"
+
+
+def test_headings_stay_in_place_when_scaling():
+    pizza = recipe("Pizza", 2, "For the dough:", "2 cups flour", "Topping:", "1 cup cheese")
+    assert scaled_lines(pizza, 4) == ["For the dough:", "4 cups flour", "Topping:", "2 cups cheese"]

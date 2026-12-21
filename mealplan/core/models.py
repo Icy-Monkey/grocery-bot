@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import date
 
-from mealplan.core.ingredients import Ingredient, parse_ingredient
+from mealplan.core.ingredients import Ingredient, is_heading, parse_ingredient
 
 
 @dataclass(frozen=True)
@@ -17,7 +17,8 @@ class Recipe:
 
     @property
     def ingredients(self) -> list[Ingredient]:
-        return [parse_ingredient(line) for line in self.ingredient_lines]
+        """The things to buy: every line except headings like 'For the sauce:'."""
+        return [parse_ingredient(line) for line in self.ingredient_lines if not is_heading(line)]
 
 
 @dataclass(frozen=True)

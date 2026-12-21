@@ -41,6 +41,8 @@ on first start). Stop it with Ctrl-C.
 - Rounded **up** to what you can buy: 1 1/2 eggs → 2, 1 3/4 cans → 2 cans.
   Recipe pages still show exact amounts.
 - "Eggs" and "egg" are the same ingredient (see `name_key`).
+- A line ending in a colon, like **For the sauce:**, is a heading: the recipe
+  page shows it in bold, and it's never bought or scaled (see `is_heading`).
 
 ## How it's built
 

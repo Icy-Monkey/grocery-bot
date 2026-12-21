@@ -142,6 +142,14 @@ def test_scaling_on_the_recipe_page(app):
     assert bad.status == 200 and "between 1 and 100" in bad.body and "1 1/2 cups flour" in bad.body
 
 
+def test_ingredient_headings_are_shown_as_headings_and_not_counted(app):
+    add_pancakes(app, ingredients="For the batter:\n1 1/2 cups flour\n2 eggs\nTo serve:\nmaple syrup")
+    page = get(app, "/recipes/1").body
+    assert '<li class="group">For the batter:</li>' in page and '<li class="group">To serve:</li>' in page
+    assert "<td>for the batter:</td>" not in page  # not in the "how these were read" table
+    assert "3 ingredients" in get(app, "/recipes").body
+
+
 def test_paste_fills_in_the_form(app):
     response = post(app, "/recipes/paste", {"text": "Toast\nServes 2\n\n2 slices bread\n\nToast it."})
     assert response.status == 200

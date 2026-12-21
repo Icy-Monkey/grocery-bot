@@ -71,6 +71,8 @@ button.danger { background: var(--error); border-color: var(--error); color: var
 table { border-collapse: collapse; width: 100%; font-size: .9rem; }
 th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
 ul.plain { list-style: none; padding: 0; margin: 0; }
+li.group { list-style: none; font-weight: 600; margin-top: .6rem; }
+li.group:first-child { margin-top: 0; }
 ul.plain > li { padding: .45rem 0; border-bottom: 1px solid var(--line); }
 ul.plain > li:last-child { border-bottom: none; }
 .checklist label { font-weight: 400; display: flex; gap: .6rem; align-items: baseline; margin: 0; cursor: pointer; }

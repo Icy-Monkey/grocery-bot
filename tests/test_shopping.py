@@ -124,3 +124,8 @@ def test_grocery_bot_commands_respect_the_bots_limits():
 
 def test_checklist():
     assert checklist([line("flour", "1 cup"), line("salt")]) == "☐ flour — 1 cup\n☐ salt"
+
+
+def test_headings_are_never_bought():
+    pizza = recipe("Pizza", 2, "For the dough:", "2 cups flour", "For the topping:", "1 cup cheese")
+    assert sorted(line.name for line in build_shopping_list([meal(pizza)]).to_buy) == ["cheese", "flour"]
