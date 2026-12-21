@@ -3,12 +3,15 @@
 If Sam owes Jackson $10 and Jackson owes Sam $4, the balance is: Sam owes
 Jackson $6. Netting is per pair of people; version 1 doesn't route money
 through third people.
+
+Partial paybacks (v1.2): a payment from Jackson to Sam reduces what Jackson
+owes Sam, so it's netted like a debt in the opposite direction.
 """
 
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from core.models import Debt
+from core.models import Debt, Payment
 
 
 @dataclass(frozen=True)
@@ -20,15 +23,18 @@ class Balance:
     amount_cents: int
 
 
-def net_balances(debts: Iterable[Debt]) -> list[Balance]:
-    """Net every unsettled debt into at most one balance per pair of people."""
+def net_balances(debts: Iterable[Debt], payments: Iterable[Payment] = ()) -> list[Balance]:
+    """Net unsettled debts and paybacks into at most one balance per pair of people."""
+    # Every amount as (who owes, who is owed, cents). A payback from A to B
+    # means B now "owes" A that much back, which cancels part of A's debt.
+    flows = [(d.debtor_id, d.creditor_id, d.amount_cents) for d in debts if not d.settled]
+    flows += [(p.payee_id, p.payer_id, p.amount_cents) for p in payments if not p.settled]
+
     # For each pair (low id, high id): positive means low owes high.
     totals: dict[tuple[int, int], int] = {}
-    for debt in debts:
-        if debt.settled:
-            continue
-        low, high = sorted((debt.debtor_id, debt.creditor_id))
-        signed = debt.amount_cents if debt.debtor_id == low else -debt.amount_cents
+    for owes, owed, cents in flows:
+        low, high = sorted((owes, owed))
+        signed = cents if owes == low else -cents
         totals[(low, high)] = totals.get((low, high), 0) + signed
 
     balances = []
@@ -40,12 +46,15 @@ def net_balances(debts: Iterable[Debt]) -> list[Balance]:
     return balances
 
 
-def balance_between(debts: Iterable[Debt], person_a: int, person_b: int) -> Balance | None:
+def balance_between(
+    debts: Iterable[Debt], person_a: int, person_b: int, payments: Iterable[Payment] = ()
+) -> Balance | None:
     """The net balance between two people, or None if they're even."""
-    between = [
-        debt for debt in debts if {debt.debtor_id, debt.creditor_id} == {person_a, person_b}
-    ]
-    balances = net_balances(between)
+    pair = {person_a, person_b}
+    balances = net_balances(
+        [debt for debt in debts if {debt.debtor_id, debt.creditor_id} == pair],
+        [payment for payment in payments if {payment.payer_id, payment.payee_id} == pair],
+    )
     return balances[0] if balances else None
 
 

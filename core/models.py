@@ -52,6 +52,17 @@ class Debt:
 
 
 @dataclass(frozen=True)
+class Payment:
+    """One person paying another back part of what they owe (/payback)."""
+
+    id: int
+    payer_id: int
+    payee_id: int
+    amount_cents: int
+    settled: bool
+
+
+@dataclass(frozen=True)
 class Trip:
     """One /paid: everything on the list, bought by one person."""
 
