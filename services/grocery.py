@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from core.balances import Balance, balance_between, net_balances
 from core.errors import GroceryError
 from core.items import clean_item_name, find_item, priced_total, unpriced
+from core.money import format_cents
 from core.models import Item, Person, SplitType, Trip
 from core.splitting import TripBreakdown, calculate_trip
 from storage.store import Storage
@@ -95,6 +96,13 @@ class HistoryReport:
     people: dict[int, Person]
 
 
+@dataclass(frozen=True)
+class PaybackResult:
+    other: Person  # who was paid back
+    amount_cents: int
+    remaining: Balance | None  # what's still owed between the two; None if square now
+
+
 class GroceryService:
     """Every use case, as plain method calls. Raises GroceryError for user mistakes."""
 
@@ -136,8 +144,9 @@ class GroceryService:
 
     def leave(self, group_id: int, actor: Person) -> LeaveResult:
         """Leave the group: only once settled up, and not while sole sharer of an item."""
-        if any(actor.id in (debt.debtor_id, debt.creditor_id)
-               for debt in self._storage.unsettled_debts(group_id)):
+        involved = [(d.debtor_id, d.creditor_id) for d in self._storage.unsettled_debts(group_id)]
+        involved += [(p.payer_id, p.payee_id) for p in self._storage.unsettled_payments(group_id)]
+        if any(actor.id in pair for pair in involved):
             raise GroceryError(
                 "You still owe or are owed money. Settle up first: /balance shows who, "
                 "and /settle clears it once you've paid each other back."
@@ -278,6 +287,13 @@ class GroceryService:
             raise GroceryError(
                 "Some of the last trip's debts were already settled, so it can't be undone."
             )
+        trip_pairs = {frozenset((debt.debtor_id, debt.creditor_id)) for debt in report.trip.debts}
+        if any(frozenset((p.payer_id, p.payee_id)) in trip_pairs
+               for p in self._storage.unsettled_payments(group_id)):
+            raise GroceryError(
+                "Someone has already paid back part of what they owe for the last trip, "
+                "so it can't be undone safely."
+            )
         self._storage.delete_trip(report.trip.id)
         return report
 
@@ -302,7 +318,9 @@ class GroceryService:
 
     def balances(self, group_id: int) -> BalanceReport:
         """Who owes whom across all unsettled trips, netted per pair."""
-        balances = net_balances(self._storage.unsettled_debts(group_id))
+        balances = net_balances(
+            self._storage.unsettled_debts(group_id), self._storage.unsettled_payments(group_id)
+        )
         people = {person.id: person for person in self._storage.list_people(group_id, include_left=True)}
         return BalanceReport(balances=tuple(balances), people=people)
 
@@ -311,11 +329,41 @@ class GroceryService:
         other = self.resolve_person(group_id, ref)
         if other.id == actor.id:
             raise GroceryError("You can't settle up with yourself. Name the person you paid or who paid you.")
-        balance = balance_between(self._storage.unsettled_debts(group_id), actor.id, other.id)
+        balance = self._balance_between(group_id, actor.id, other.id)
         settled = self._storage.settle_debts_between(group_id, actor.id, other.id)
         if settled == 0:
             raise GroceryError(f"You and {other.display_name} are already square. Nothing to settle.")
         return SettleResult(other=other, balance=balance, debts_settled=settled)
+
+    def payback(self, group_id: int, actor: Person, ref: PersonRef, amount_cents: int) -> PaybackResult:
+        """Record that the actor paid someone back part (or all) of what they owe them."""
+        other = self.resolve_person(group_id, ref)
+        if other.id == actor.id:
+            raise GroceryError("You can't pay yourself back. Name the person you paid.")
+        owed = self._balance_between(group_id, actor.id, other.id)
+        if owed is None or owed.debtor_id != actor.id:
+            raise GroceryError(
+                f"You don't owe {other.display_name} anything right now. "
+                "If they paid you, they can run /payback."
+            )
+        if amount_cents > owed.amount_cents:
+            raise GroceryError(
+                f"You only owe {other.display_name} {format_cents(owed.amount_cents)}. "
+                f"If you paid it all, use /settle {other.display_name}."
+            )
+        self._storage.add_payment(group_id, actor.id, other.id, amount_cents)
+        remaining = self._balance_between(group_id, actor.id, other.id)
+        if remaining is None:  # paid exactly what was owed: tidy up as a settle
+            self._storage.settle_debts_between(group_id, actor.id, other.id)
+        return PaybackResult(other=other, amount_cents=amount_cents, remaining=remaining)
+
+    def _balance_between(self, group_id: int, person_a: int, person_b: int) -> Balance | None:
+        return balance_between(
+            self._storage.unsettled_debts(group_id),
+            person_a,
+            person_b,
+            self._storage.unsettled_payments(group_id),
+        )
 
     # --- Helpers ---
 
