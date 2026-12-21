@@ -47,8 +47,9 @@ def latest_scheduled_time(schedule: ReminderSchedule, now: datetime) -> datetime
     day = local_now.date() - timedelta(days=days_back)
     scheduled = datetime(day.year, day.month, day.day, schedule.hour, tzinfo=zone)
     if scheduled > local_now:  # today is the day, but the hour hasn't come yet
+        # Arithmetic on a zoned datetime is wall-clock arithmetic: this stays at the same
+        # local hour even across a daylight-saving change, and the UTC offset is recomputed.
         scheduled -= timedelta(days=7)
-        scheduled = datetime(scheduled.year, scheduled.month, scheduled.day, schedule.hour, tzinfo=zone)
     return scheduled.astimezone(timezone.utc)
 
 
