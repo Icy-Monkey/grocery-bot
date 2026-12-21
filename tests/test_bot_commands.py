@@ -441,3 +441,16 @@ def test_dates_are_discord_timestamps_so_everyone_sees_their_own_timezone():
     assert local_date("2026-12-21T03:00:00Z") == "<t:1797822000:d>"
     assert local_date("2026-12-21T03:00:00Z", "D") == "<t:1797822000:D>"
     assert local_date("not a date") == "not a date"  # unreadable: shown as-is (first 10 chars)
+
+
+def test_adding_something_already_listed_gives_a_heads_up(chat):
+    chat.run("join")
+    first = chat.run("add", item="milk")
+    assert "Already on the list" not in first.text
+
+    again = chat.run("add", item="Milk")
+    assert "Already on the list: **Milk** `#1` (everyone)" in again.text
+    assert "`/remove` the new one" in again.text
+
+    several = chat.run("add", item="eggs, eggs")  # two new ones: no heads-up about each other
+    assert "Already on the list" not in several.text

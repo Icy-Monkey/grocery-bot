@@ -7,6 +7,7 @@ from datetime import datetime
 from discord.utils import escape_markdown
 
 from core.balances import PersonTotals, outstanding_cents, totals_for
+from core.items import same_name
 from core.models import Item, Person, SplitType
 from core.money import format_cents
 from core.reminders import DAYS, Reminder
@@ -113,9 +114,27 @@ def added(items: Sequence[Item], shopping: ShoppingList) -> str:
         last = shopping.last_price(item)
         if item.price_cents is None and last is not None:
             text += f" Last time it was {format_cents(last)}: `/price {item.name} last` to reuse it."
-        return text
-    listed = ", ".join(f"**{item_name(item)}**" for item in items)
-    return f"Added {len(items)} items: {listed}. Each is split among {split}."
+    else:
+        listed = ", ".join(f"**{item_name(item)}**" for item in items)
+        text = f"Added {len(items)} items: {listed}. Each is split among {split}."
+    return text + _already_listed(items, shopping)
+
+
+def _already_listed(new_items: Sequence[Item], shopping: ShoppingList) -> str:
+    """A heads-up when something added was already on the list (duplicates are allowed)."""
+    new_ids = {item.id for item in new_items}
+    notes = []
+    for item in new_items:
+        earlier = [other for other in same_name(shopping.items, item) if other.id not in new_ids]
+        if earlier:
+            listed = ", ".join(f"`#{other.id}` ({describe_split(other, shopping.people)})" for other in earlier)
+            notes.append(f"**{item_name(item)}** {listed}")
+    if not notes:
+        return ""
+    return (
+        f"\nAlready on the list: {'; '.join(notes)}. That's fine for separate items; "
+        "if it was a mistake, `/remove` the new one by its number."
+    )
 
 
 def shopping_list(shopping: ShoppingList) -> str:

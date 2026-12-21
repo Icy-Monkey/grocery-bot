@@ -54,3 +54,11 @@ def test_missing_item_and_missing_number():
         find_item(LIST, "eggs", JACKSON, NAMES)
     with pytest.raises(GroceryError, match="no item #99"):
         find_item(LIST, "#99", JACKSON, NAMES)
+
+
+def test_same_name_ignores_capitals_and_the_item_itself():
+    from core.items import same_name
+
+    milk1, milk2, eggs = item(1, "milk", 1), item(2, "Milk", 1), item(3, "eggs", 1)
+    assert same_name([milk1, milk2, eggs], milk2) == [milk1]
+    assert same_name([milk1, milk2, eggs], eggs) == []
