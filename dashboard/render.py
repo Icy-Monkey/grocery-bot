@@ -22,12 +22,18 @@ STYLE = """
   --series-1: #257de0; --grid: #e9e9e6;
 }
 @media (prefers-color-scheme: dark) {
-  .viz-root {
+  :root:where(:not([data-theme="light"])) .viz-root {
     color-scheme: dark;
     --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
     --text-primary: #efefef; --text-secondary: #9c9c9c;
     --series-1: #338ced; --grid: #2a2a2a;
   }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
+  --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --series-1: #338ced; --grid: #2a2a2a;
 }
 * { box-sizing: border-box; }
 body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -46,7 +52,7 @@ table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nu
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
 th { color: var(--text-secondary); font-weight: 500; font-size: 13px; }
 td.num, th.num { text-align: right; }
-.chart { width: 100%; height: auto; display: block; }
+.chart { max-width: 100%; height: auto; display: block; }  /* never scaled up: bars stay <= 24px */
 .chart .grid { stroke: var(--grid); stroke-width: 1; }
 .chart .axis { fill: var(--text-secondary); font-size: 11px; }
 .chart .bar { fill: var(--series-1); }
@@ -64,9 +70,14 @@ a { color: var(--series-1); }
 """
 
 
-def page(title: str, body: str) -> str:
+THEMES = ("light", "dark")
+
+
+def page(title: str, body: str, theme: str | None = None) -> str:
+    """A full HTML page. theme 'light'/'dark' forces one; None follows the computer."""
+    theme_attr = f" data-theme='{theme}'" if theme in THEMES else ""
     return (
-        "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
+        f"<!DOCTYPE html><html lang='en'{theme_attr}><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width, initial-scale=1'>"
         f"<title>{e(title)}</title><style>{STYLE}</style></head>"
         f"<body><div class='viz-root'><main>{body}</main></div></body></html>"
@@ -122,11 +133,14 @@ def error_page(message: str) -> str:
     )
 
 
-def group_page(data: GroupData, generated_at: str) -> str:
+def group_page(data: GroupData, generated_at: str, theme: str | None = None) -> str:
+    here = f"/group/{data.info.id}"
     body = [
         "<header><h1>🛒 Grocery dashboard</h1>"
         f"<span class='muted'>Discord server {e(data.info.server_id)} · updated {e(generated_at)} UTC · "
-        "<a href=''>refresh</a></span></header>",
+        f"<a href='{here}{'?theme=' + theme if theme in THEMES else ''}'>refresh</a> · theme: "
+        f"<a href='{here}?theme=light'>light</a> / <a href='{here}?theme=dark'>dark</a> / "
+        f"<a href='{here}'>auto</a></span></header>",
         _kpis(data),
         "<div class='grid2'>",
         _shopping_list(data),
@@ -141,7 +155,7 @@ def group_page(data: GroupData, generated_at: str) -> str:
         "<p class='muted'>Read-only: this page never changes the bot's data. "
         "Make changes with the bot's commands in Discord.</p>",
     ]
-    return page("Grocery dashboard", "".join(body))
+    return page("Grocery dashboard", "".join(body), theme)
 
 
 # --- Sections ---

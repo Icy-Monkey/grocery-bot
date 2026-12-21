@@ -42,8 +42,8 @@ def column_chart(
     money: callable,
     *,
     title: str,
-    width: int = 640,
-    height: int = 220,
+    width: int = 940,
+    height: int = 240,
 ) -> str:
     """A column chart. points = (axis label, cents, tooltip label)."""
     left, right, top, bottom = 56, 8, 12, 28
@@ -54,7 +54,7 @@ def column_chart(
     bar_w = min(BAR_MAX, band * 0.6)
 
     parts = [
-        f'<svg class="chart" viewBox="0 0 {width} {height}" role="img" '
+        f'<svg class="chart" viewBox="0 0 {width} {height}" width="{width}" role="img" '
         f'aria-label="{escape(title)}" preserveAspectRatio="xMidYMid meet">'
     ]
     for fraction in (0, 0.5, 1):  # recessive grid: baseline, middle, top

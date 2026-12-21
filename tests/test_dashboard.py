@@ -153,3 +153,25 @@ def test_missing_database_shows_an_error_page(tmp_path):
         server.server_close()
 
     assert status == 500 and "No database" in body
+
+
+def test_theme_can_be_forced_and_bad_values_are_ignored(group_data):
+    assert "<html lang='en' data-theme='light'>" in render.group_page(group_data, "now", "light")
+    assert "<html lang='en'>" in render.group_page(group_data, "now", "<script>")
+
+
+def test_theme_from_the_address(base_url):
+    assert "data-theme='dark'" in get(base_url + "/group/1?theme=dark")[2]
+
+
+def test_demo_database(tmp_path):
+    from dashboard.demo import build_demo
+
+    build_demo(tmp_path / "demo.db", TODAY)
+    connection = open_read_only(tmp_path / "demo.db")
+    [group] = list_groups(connection)
+    data = load_group(connection, group, today=TODAY)
+
+    assert data.all_time.stats.trip_count >= 10
+    assert sum(cents > 0 for _, cents in data.weekly) >= 10
+    assert len(data.shopping.items) == 4

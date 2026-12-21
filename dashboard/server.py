@@ -11,6 +11,7 @@ import socketserver
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 from dashboard import render
 from dashboard.data import DashboardError, check_schema, list_groups, load_group, open_read_only
@@ -28,7 +29,8 @@ def make_handler(db_path: Path):
         server_version = "GroceryDashboard/1.0"
 
         def do_GET(self) -> None:  # noqa: N802 (name required by BaseHTTPRequestHandler)
-            path = self.path.split("?", 1)[0]
+            path, _, query = self.path.partition("?")
+            self.theme = parse_qs(query).get("theme", [None])[0]
             if path == "/health":
                 return self._send(200, "ok", "text/plain")
             try:
@@ -64,7 +66,7 @@ def make_handler(db_path: Path):
                 if group is None:
                     return self._send(404, render.error_page("There's no group with that number."))
                 now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
-                return self._send(200, render.group_page(load_group(connection, group), now))
+                return self._send(200, render.group_page(load_group(connection, group), now, self.theme))
             self._send(404, render.error_page("Page not found."))
 
         def _send(self, status: int, body: str, content_type: str = "text/html") -> None:
