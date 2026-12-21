@@ -12,6 +12,7 @@ from services.grocery import (
     BalanceReport,
     HistoryReport,
     JoinResult,
+    LeaveResult,
     SettleResult,
     ShoppingList,
     TripReport,
@@ -235,3 +236,12 @@ def history(report: HistoryReport) -> str:
         )
     lines.append("The latest trip in detail: `/trip`")
     return "\n".join(lines)
+
+
+def left(result: LeaveResult) -> str:
+    who = name(result.person)
+    text = f"👋 {who} left the group. Past trips still show their name."
+    if result.removed_from:
+        item_names = ", ".join(f"**{item_name(item)}**" for item in result.removed_from)
+        text += f" They're no longer part of the split for: {item_names}."
+    return text + " They can come back any time with `/join`."

@@ -296,3 +296,30 @@ def test_history(chat):
 
     assert lines[0] == "📜 **Recent trips** (newest first)"
     assert lines[1].endswith("Sam paid **$10.00** · 1 item · $3.33 still owed")
+
+
+# --- Leaving ---
+
+
+def test_leave_and_come_back(chat):
+    chat.run("join")
+    chat.run("join", user=SAM)
+    chat.run("add", item="milk")
+
+    assert chat.run("leave", user=SAM).text == (
+        "👋 Sam left the group. Past trips still show their name. "
+        "They're no longer part of the split for: **milk**. They can come back any time with `/join`."
+    )
+    assert "Sam is now part of the split for: **milk**" in chat.run("join", user=SAM).text
+
+
+def test_leave_while_owing_is_refused_privately(chat):
+    chat.run("join")
+    chat.run("join", user=SAM)
+    chat.run("add", item="milk", price="4")
+    chat.run("paid", user=SAM)
+
+    reply = chat.run("leave")
+
+    assert reply.text.startswith("You still owe or are owed money.")
+    assert reply.private

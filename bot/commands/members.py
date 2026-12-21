@@ -1,10 +1,10 @@
-"""Joining the group: /join, and /join-as in test mode."""
+"""Joining and leaving the group: /join, /leave, and /join-as in test mode."""
 
 import discord
 from discord import app_commands
 
 from bot import formatting
-from bot.commands.common import group_id, send
+from bot.commands.common import group_and_member, group_id, send
 from services.grocery import GroceryService
 
 
@@ -16,6 +16,12 @@ def register(tree: app_commands.CommandTree, service: GroceryService, test_comma
             group_id(service, interaction), interaction.user.id, interaction.user.display_name
         )
         await send(interaction, formatting.joined(result))
+
+    @tree.command(name="leave", description="Leave the group (settle up first)")
+    @app_commands.guild_only()
+    async def leave(interaction: discord.Interaction) -> None:
+        group, actor = group_and_member(service, interaction)
+        await send(interaction, formatting.left(service.leave(group, actor)))
 
     if not test_commands:
         return
