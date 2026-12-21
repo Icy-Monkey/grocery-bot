@@ -17,13 +17,15 @@ from core.money import format_cents, parse_cents
         ("0.01", 1),
         (" 12.00 ", 1200),
         ("1,234.56", 123456),
+        ("4.", 400),
+        ("$ 4.29", 429),
     ],
 )
 def test_parse_valid_amounts(typed, cents):
     assert parse_cents(typed) == cents
 
 
-@pytest.mark.parametrize("typed", ["", "abc", "4.299", "-3", "4.2.9", "$", ".", "4 dollars", "1e3"])
+@pytest.mark.parametrize("typed", ["", "abc", "4.299", "-3", "4.2.9", "$", ".", "4 dollars", "1e3", "4 29", "4. 29"])
 def test_parse_rejects_invalid_amounts(typed):
     with pytest.raises(GroceryError, match="isn't a price"):
         parse_cents(typed)
