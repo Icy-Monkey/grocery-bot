@@ -89,9 +89,10 @@ def parse_leading(line: str) -> LeadingQuantity:
     return LeadingQuantity(None, "", line.strip())
 
 
-def format_amount(amount: Fraction) -> str:
-    """3/2 -> '1 1/2', 2 -> '2', 5/48 -> '0.1'. Kitchen fractions where they're friendly."""
-    if amount.denominator in FRIENDLY_DENOMINATORS:
+def format_amount(amount: Fraction, decimal: bool = False) -> str:
+    """3/2 -> '1 1/2', 2 -> '2', 5/48 -> '0.1'. Kitchen fractions where they're friendly;
+    decimal=True always gives a decimal (for metric: '1.5 kg', not '1 1/2 kg')."""
+    if not decimal and amount.denominator in FRIENDLY_DENOMINATORS:
         whole, remainder = divmod(amount.numerator, amount.denominator)
         if remainder == 0:
             return str(whole)

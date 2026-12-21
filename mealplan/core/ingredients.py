@@ -85,7 +85,8 @@ def describe(ingredient: Ingredient, amount: Fraction | None = None) -> str:
     """Write an ingredient back out, optionally with a different (scaled) amount."""
     if amount is None or ingredient.amount is None:
         return ingredient.line
-    parts = [format_amount(amount)]
+    metric = ingredient.unit is not None and ingredient.unit.system == "metric"
+    parts = [format_amount(amount, decimal=metric)]
     if ingredient.unit is not None:
         parts.append(ingredient.unit.label(amount))
     parts.append(ingredient.name)
