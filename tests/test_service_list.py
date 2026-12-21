@@ -4,18 +4,13 @@ import pytest
 
 from core.errors import GroceryError
 from core.models import SplitType
-from services.grocery import GroceryService, PersonRef, SplitRequest
+from services.grocery import PersonRef, SplitRequest
 
 SERVER_ID = 111222333444555666
 JACKSON_ACCOUNT = 1001
 SAM_ACCOUNT = 1002
 
 ME_ONLY = SplitRequest(everyone=False, include_me=True)
-
-
-@pytest.fixture
-def service(storage):
-    return GroceryService(storage)
 
 
 @pytest.fixture

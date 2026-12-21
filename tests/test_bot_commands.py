@@ -1,94 +1,168 @@
-"""Tests for the slash commands, using a fake Discord interaction (no network needed)."""
+"""Tests for the Discord commands, run through a fake chat (no network needed).
+
+These check what users actually see: the reply text and whether it's private.
+The rules themselves are tested in the core and service tests.
+"""
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock
 
-from bot.client import GroceryBot
-from config import Settings
-
-GUILD_ID = 111222333444555666
-USER_ID = 999888777666555444
+from conftest import JACKSON, SAM, make_bot
 
 
-def make_bot(storage, test_commands: bool = True) -> GroceryBot:
-    settings = Settings(
-        discord_token="fake-token",
-        database_path="unused.db",
-        enable_test_commands=test_commands,
+def test_every_command_is_valid_for_discord(service):
+    """Builds the exact data sent to Discord on sync; bad names or options would fail here."""
+    bot = make_bot(service)
+    for command in bot.tree.get_commands():
+        payload = command.to_dict(bot.tree)
+        assert payload["name"] and len(payload["description"]) <= 100
+
+
+def test_ping(chat):
+    assert chat.run("ping").text == "pong"
+
+
+# --- Joining ---
+
+
+def test_join_and_join_twice(chat):
+    assert chat.run("join").text == "Welcome, Jackson! The group now has 1 person."
+
+    again = chat.run("join")
+
+    assert again.text == "You're already in the group."
+    assert again.private  # errors are only shown to the person who made them
+
+
+def test_join_as_adds_a_pretend_roommate(chat):
+    chat.run("join")
+
+    reply = chat.run("join-as", name="Sam")
+
+    assert reply.text == "Added pretend roommate Sam (test mode). The group now has 2 people."
+    assert not reply.private
+
+
+def test_join_as_does_not_exist_when_test_mode_is_off(service):
+    assert make_bot(service, test_commands=False).tree.get_command("join-as") is None
+
+
+def test_late_joiner_announcement(chat):
+    chat.run("join")
+    chat.run("add", item="milk, bread")
+
+    reply = chat.run("join", user=SAM)
+
+    assert "Sam is now part of the split for: **milk**, **bread**" in reply.text
+    assert "`/exclude milk Sam`" in reply.text
+
+
+# --- The list ---
+
+
+def test_commands_need_join_first(chat):
+    reply = chat.run("add", item="milk")
+
+    assert reply.text == "You're not in the group yet. Use /join first."
+    assert reply.private
+
+
+def test_add_and_list(chat):
+    chat.run("join")
+    chat.run("join-as", name="Sam")
+
+    assert chat.run("add", item="milk", price="$3.99").text == (
+        "Added **milk** ($3.99) `#1`, split among everyone."
     )
-    return GroceryBot(settings, storage)
+    assert chat.run("add", item="chips", split="me").text == (
+        "Added **chips** `#2`, split among Jackson only."
+    )
+
+    listing = chat.run("list").text
+
+    assert "`#1` **milk** · $3.99 · everyone" in listing
+    assert "`#2` **chips** · no price yet · Jackson only" in listing
+    assert "Total so far: **$3.99** · 1 item still needs a price" in listing
 
 
-def fake_interaction(user_id: int = USER_ID, name: str = "Jackson") -> MagicMock:
-    """A stand-in for a Discord interaction that records what the bot replies."""
-    interaction = MagicMock()
-    interaction.guild_id = GUILD_ID
-    interaction.user.id = user_id
-    interaction.user.display_name = name
-    interaction.response.send_message = AsyncMock()
-    return interaction
+def test_add_several_items(chat):
+    chat.run("join")
+
+    reply = chat.run("add", item="milk, eggs, bread")
+
+    assert reply.text == "Added 3 items: **milk**, **eggs**, **bread**. Each is split among everyone."
 
 
-def run_command(bot: GroceryBot, command_name: str, interaction: MagicMock, **options) -> str:
-    """Run a slash command and return the text the bot replied with."""
-    command = bot.tree.get_command(command_name)
-    asyncio.run(command.callback(interaction, **options))
-    return interaction.response.send_message.call_args.args[0]
+def test_add_split_with_names(chat):
+    chat.run("join")
+    chat.run("join-as", name="Sam")
+    chat.run("join-as", name="Alex")
+
+    reply = chat.run("add", item="pizza", split="Sam, alex")
+
+    assert reply.text == "Added **pizza** `#1`, split among Sam and Alex."
 
 
-# --- /ping ---
+def test_bad_price_gets_a_helpful_private_error(chat):
+    chat.run("join")
+
+    reply = chat.run("add", item="milk", price="cheap")
+
+    assert reply.text == "'cheap' isn't a price I understand. Try something like 4.29 or $4.29."
+    assert reply.private
 
 
-def test_ping_replies_pong(storage):
-    assert run_command(make_bot(storage), "ping", fake_interaction()) == "pong"
+def test_price_remove_exclude_split(chat):
+    chat.run("join")
+    chat.run("join-as", name="Sam")
+    chat.run("add", item="milk")
+
+    assert chat.run("price", item="milk", amount="3.99").text == "**milk** is now $3.99."
+    assert chat.run("exclude", item="#1", person="Sam").text == (
+        "Left Sam out of **milk**. It's now split among Jackson only."
+    )
+    assert chat.run("split", item="milk", who="everyone").text == "**milk** is now split among everyone."
+    assert chat.run("remove", item="milk").text == "Removed **milk** from the list."
+    assert chat.run("list").text == "The list is empty. Add something with `/add milk`."
 
 
-# --- /join ---
+def test_missing_item_message(chat):
+    chat.run("join")
+
+    reply = chat.run("price", item="milk", amount="3.99")
+
+    assert reply.text == "There's no milk on the list. See what's there with /list."
 
 
-def test_join_adds_you_to_the_group(storage):
-    reply = run_command(make_bot(storage), "join", fake_interaction())
+def test_unexpected_errors_get_a_generic_apology(chat, monkeypatch):
+    chat.run("join")
 
-    group = storage.get_or_create_group(GUILD_ID)
-    assert [p.display_name for p in storage.list_people(group)] == ["Jackson"]
-    assert reply == "Welcome, Jackson! The group now has 1 person."
+    def broken(*args, **kwargs):
+        raise RuntimeError("database on fire")
 
+    monkeypatch.setattr("services.grocery.GroceryService.shopping_list", broken)
 
-def test_join_twice_is_refused_kindly(storage):
-    bot = make_bot(storage)
-    run_command(bot, "join", fake_interaction())
+    reply = chat.run("list")
 
-    reply = run_command(bot, "join", fake_interaction())
-
-    assert reply == "You're already in the group."
-    assert len(storage.list_people(storage.get_or_create_group(GUILD_ID))) == 1
+    assert reply.text.startswith("Sorry, something went wrong on my end.")
+    assert "database on fire" not in reply.text  # internal details stay in the console
+    assert reply.private
 
 
-# --- /join-as (test mode) ---
+# --- Autocomplete ---
 
 
-def test_join_as_adds_a_pretend_roommate(storage):
-    bot = make_bot(storage)
-    run_command(bot, "join", fake_interaction())
+def test_item_autocomplete_shows_numbers_and_who_shares(chat):
+    from bot.commands.common import item_autocomplete
 
-    reply = run_command(bot, "join-as", fake_interaction(), name="Sam")
+    chat.run("join")
+    chat.run("add", item="chips", split="me")
+    chat.run("join", user=SAM)
+    chat.run("add", item="chips", split="me", user=SAM)
 
-    people = storage.list_people(storage.get_or_create_group(GUILD_ID))
-    assert [p.display_name for p in people] == ["Jackson", "Sam"]
-    assert people[1].is_pretend
-    assert reply == "Added pretend roommate Sam (test mode). The group now has 2 people."
+    suggest = item_autocomplete(chat.service)
+    choices = asyncio.run(suggest(chat.interaction(JACKSON), "chi"))
 
-
-def test_join_as_refuses_a_name_already_taken(storage):
-    bot = make_bot(storage)
-    run_command(bot, "join-as", fake_interaction(), name="Sam")
-
-    reply = run_command(bot, "join-as", fake_interaction(), name="sam")
-
-    assert "already in the group" in reply
-
-
-def test_join_as_does_not_exist_when_test_mode_is_off(storage):
-    bot = make_bot(storage, test_commands=False)
-
-    assert bot.tree.get_command("join-as") is None
+    assert [(choice.name, choice.value) for choice in choices] == [
+        ("#1 chips (Jackson only)", "#1"),
+        ("#2 chips (Sam only)", "#2"),
+    ]
