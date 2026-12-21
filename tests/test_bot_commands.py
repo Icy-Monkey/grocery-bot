@@ -416,3 +416,14 @@ def test_export_sends_a_csv_privately(chat):
         ("Jackson", "3.34"), ("Sam", "3.33"), ("Alex", "3.33")
     ]
     assert {row["paid_by"] for row in rows} == {"Sam"}
+
+
+def test_leave_as_only_for_pretend_roommates(chat, service):
+    chat.run("join")
+    chat.run("join-as", name="Sam")
+
+    assert chat.run("leave-as", name="Sam").text.startswith("👋 Sam left the group.")
+    refused = chat.run("leave-as", name="Jackson")
+    assert refused.text == "/leave-as only works on pretend roommates. Real members use /leave."
+    assert refused.private
+    assert make_bot(service, test_commands=False).tree.get_command("leave-as") is None
