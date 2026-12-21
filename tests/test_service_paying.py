@@ -269,3 +269,37 @@ def test_cannot_leave_with_a_partial_payback_outstanding(service, group, jackson
 
     with pytest.raises(GroceryError, match="Settle up first"):
         service.leave(group, sam)
+
+
+# --- Stats and export ---
+
+
+def test_stats_this_month_and_all_time(service, group, people, storage):
+    from datetime import date
+
+    jackson, sam, _ = people
+    service.add_items(group, jackson, ["milk"], 900, SplitRequest())
+    service.record_payment(group, payer=sam)
+    storage._connection.execute("UPDATE trips SET created_at = '2026-11-15T10:00:00Z'")
+    storage._connection.commit()
+    service.add_items(group, jackson, ["eggs"], 300, SplitRequest())
+    service.record_payment(group, payer=jackson)
+
+    month = service.stats(group, this_month=True, today=date(2026, 12, 20))
+    ever = service.stats(group, this_month=False, today=date(2026, 12, 20))
+
+    assert (month.stats.trip_count, month.stats.total_cents) == (1, 300)
+    assert month.since == date(2026, 12, 1)
+    assert (ever.stats.trip_count, ever.stats.total_cents, ever.since) == (2, 1200, None)
+
+
+def test_all_trip_reports_oldest_first(service, group, people):
+    jackson, sam, _ = people
+    service.add_items(group, jackson, ["milk"], 900, SplitRequest())
+    service.record_payment(group, payer=sam)
+    service.add_items(group, jackson, ["eggs"], 300, SplitRequest())
+    service.record_payment(group, payer=jackson)
+
+    reports = service.all_trip_reports(group)
+
+    assert [report.trip.items[0].name for report in reports] == ["milk", "eggs"]

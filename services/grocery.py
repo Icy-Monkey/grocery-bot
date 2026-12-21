@@ -1,6 +1,7 @@
 """The grocery service: every use case the bot offers, independent of Discord."""
 
 from collections.abc import Sequence
+from datetime import date, datetime, timezone
 from dataclasses import dataclass, field, replace
 
 from core.balances import Balance, balance_between, net_balances
@@ -9,6 +10,7 @@ from core.items import clean_item_name, find_item, priced_total, unpriced
 from core.money import format_cents
 from core.models import Item, Person, SplitType, Trip
 from core.splitting import TripBreakdown, calculate_trip
+from core.stats import SpendingStats, spending_stats
 from storage.store import NewItem, Storage
 
 MAX_PERSON_NAME_LENGTH = 32
@@ -106,6 +108,13 @@ class PaybackResult:
     other: Person  # who was paid back
     amount_cents: int
     remaining: Balance | None  # what's still owed between the two; None if square now
+
+
+@dataclass(frozen=True)
+class StatsReport:
+    stats: SpendingStats
+    people: dict[int, Person]
+    since: date | None  # None means all time
 
 
 class GroceryService:
@@ -353,6 +362,18 @@ class GroceryService:
             raise GroceryError("No trips yet. After buying the groceries, run /paid.")
         people = {person.id: person for person in self._storage.list_people(group_id, include_left=True)}
         return HistoryReport(trips=tuple(trips), people=people)
+
+    def stats(self, group_id: int, this_month: bool = True, today: date | None = None) -> StatsReport:
+        """Spending statistics for this calendar month (UTC) or all time."""
+        today = today or datetime.now(timezone.utc).date()
+        since = today.replace(day=1) if this_month else None
+        trips = self._storage.trips_since(group_id, since.isoformat() if since else None)
+        people = {person.id: person for person in self._storage.list_people(group_id, include_left=True)}
+        return StatsReport(stats=spending_stats(trips), people=people, since=since)
+
+    def all_trip_reports(self, group_id: int) -> list[TripReport]:
+        """Every trip with its breakdown, oldest first (for exporting)."""
+        return [self._report(group_id, trip) for trip in self._storage.trips_since(group_id)]
 
     # --- Balances ---
 
