@@ -292,3 +292,24 @@ def test_add_items_is_all_or_nothing(storage, group_with_people):
         storage.add_items(group, ["milk", "eggs"], None, SplitType.PEOPLE, jackson.id, [jackson.id, 999])
 
     assert storage.open_items(group) == []
+
+
+# --- Paybacks ---
+
+
+def test_payments_are_saved_and_cleared_by_settle(storage, group_with_people):
+    group, jackson, sam = group_with_people
+    milk = storage.add_item(group, "milk", 1000, SplitType.PEOPLE, sam.id, [jackson.id])
+    storage.create_trip(group, sam.id, 1000, [milk.id], {jackson.id: 1000})
+
+    payment = storage.add_payment(group, jackson.id, sam.id, 400)
+
+    assert storage.unsettled_payments(group) == [payment]
+    assert storage.settle_debts_between(group, jackson.id, sam.id) == 2  # 1 debt + 1 payback
+    assert storage.unsettled_payments(group) == []
+
+
+def test_database_refuses_paying_yourself(storage, group_with_people):
+    group, jackson, _ = group_with_people
+    with pytest.raises(sqlite3.IntegrityError):
+        storage.add_payment(group, jackson.id, jackson.id, 100)

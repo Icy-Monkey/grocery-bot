@@ -8,7 +8,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from core.models import Debt, Item, Person, SplitType, Trip
+from core.models import Debt, Item, Payment, Person, SplitType, Trip
 from storage.database import connect, migrate
 
 # Items still on the list have no trip yet.
@@ -277,19 +277,46 @@ class Storage:
         )
 
     def settle_debts_between(self, group_id: int, person_a: int, person_b: int) -> int:
-        """Mark every unpaid debt between two people as paid, both directions.
+        """Mark every unpaid debt and payback between two people as settled, both directions.
 
-        Returns how many debts were marked.
+        Returns how many debts and paybacks were marked.
         """
+        now = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"
         with self._connection:
-            cursor = self._connection.execute(
-                "UPDATE debts SET settled_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"
+            debts = self._connection.execute(
+                f"UPDATE debts SET settled_at = {now}"
                 " WHERE settled_at IS NULL"
                 " AND trip_id IN (SELECT id FROM trips WHERE group_id = ?)"
                 " AND ((debtor_id = ? AND creditor_id = ?) OR (debtor_id = ? AND creditor_id = ?))",
                 (group_id, person_a, person_b, person_b, person_a),
             )
-        return cursor.rowcount
+            payments = self._connection.execute(
+                f"UPDATE payments SET settled_at = {now}"
+                " WHERE settled_at IS NULL AND group_id = ?"
+                " AND ((payer_id = ? AND payee_id = ?) OR (payer_id = ? AND payee_id = ?))",
+                (group_id, person_a, person_b, person_b, person_a),
+            )
+        return debts.rowcount + payments.rowcount
+
+    # --- Paybacks ---
+
+    def add_payment(self, group_id: int, payer_id: int, payee_id: int, amount_cents: int) -> Payment:
+        with self._connection:
+            cursor = self._connection.execute(
+                "INSERT INTO payments (group_id, payer_id, payee_id, amount_cents) VALUES (?, ?, ?, ?)",
+                (group_id, payer_id, payee_id, amount_cents),
+            )
+        return Payment(cursor.lastrowid, payer_id, payee_id, amount_cents, settled=False)
+
+    def unsettled_payments(self, group_id: int) -> list[Payment]:
+        rows = self._connection.execute(
+            "SELECT * FROM payments WHERE group_id = ? AND settled_at IS NULL ORDER BY id",
+            (group_id,),
+        ).fetchall()
+        return [
+            Payment(row["id"], row["payer_id"], row["payee_id"], row["amount_cents"], settled=False)
+            for row in rows
+        ]
 
     def _load_debts(self, condition: str, params: tuple) -> list[Debt]:
         """Load debts matching a WHERE condition (a fixed string from this file)."""
