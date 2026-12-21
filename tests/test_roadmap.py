@@ -108,8 +108,8 @@ def test_roadmap_5_tags(planner, db_path):
     from mealplan.services.planner import RecipeForm
     from mealplan.storage.database import connect, latest_version, schema_version
 
-    assert latest_version() == 2  # you added migrations/002_tags.sql
-    assert schema_version(connect(db_path)) == 2
+    assert latest_version() >= 2  # you added migrations/002_tags.sql (later tasks add more)
+    assert schema_version(connect(db_path)) == latest_version()
 
     soup = planner.save_recipe(RecipeForm(name="Soup", servings="4", ingredients="1 l stock", tags="Dinner, vegetarian"))
     planner.save_recipe(RecipeForm(name="Steak", servings="2", ingredients="2 steaks", tags="dinner"))
