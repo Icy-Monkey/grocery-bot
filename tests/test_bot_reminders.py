@@ -9,7 +9,7 @@ import discord
 from bot.commands.reminders import timezone_autocomplete
 from bot.formatting import hour_text
 from bot.reminder_loop import post_due_reminders
-from tests.conftest import CHANNEL_ID, SAM
+from conftest import CHANNEL_ID, SAM
 
 SUNDAY_6PM = datetime(2026, 12, 20, 18, 1, tzinfo=timezone.utc)
 

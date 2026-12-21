@@ -4,8 +4,9 @@ These check what users actually see: the reply text and whether it's private.
 The rules themselves are tested in the core and service tests.
 """
 
-from discord import app_commands
 import asyncio
+
+from discord import app_commands
 
 from conftest import JACKSON, SAM, make_bot
 
