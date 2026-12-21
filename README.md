@@ -88,6 +88,16 @@ Set `ENABLE_TEST_COMMANDS=true` in `.env` and restart the bot. That turns on
 `/join-as <name>` for pretend roommates. Use `/paid by:Sam` to have a pretend
 roommate pay. Set it back to `false` for real use and the command disappears.
 
+### Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `CERTIFICATE_VERIFY_FAILED` when starting the bot (Mac) | Python from python.org doesn't use the Mac's certificates. Double-click **Install Certificates.command** in `/Applications/Python 3.x/` once, then start the bot again |
+| `No settings file at .env` | Run `cp .env.example .env` and fill in your token |
+| `DISCORD_TOKEN is missing` / login failed | Paste the token from the Developer Portal's **Bot** tab into `.env` (reset it if unsure) |
+| Commands don't show up when typing `/` | Wait a minute, or restart the Discord app. Check the bot was invited with the `applications.commands` scope |
+| "You're not in the group yet" | Run `/join` first |
+
 ## Settings (`.env`)
 
 | Setting | Meaning | Default |
