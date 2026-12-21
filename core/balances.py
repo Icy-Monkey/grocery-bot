@@ -47,3 +47,22 @@ def balance_between(debts: Iterable[Debt], person_a: int, person_b: int) -> Bala
     ]
     balances = net_balances(between)
     return balances[0] if balances else None
+
+
+@dataclass(frozen=True)
+class PersonTotals:
+    """One person's position after netting: what they owe and are owed in total."""
+
+    owes_cents: int
+    owed_cents: int
+
+
+def totals_for(balances: Iterable[Balance], person_id: int) -> PersonTotals:
+    """Add up everything one person owes and is owed across their balances."""
+    owes = owed = 0
+    for balance in balances:
+        if balance.debtor_id == person_id:
+            owes += balance.amount_cents
+        elif balance.creditor_id == person_id:
+            owed += balance.amount_cents
+    return PersonTotals(owes_cents=owes, owed_cents=owed)

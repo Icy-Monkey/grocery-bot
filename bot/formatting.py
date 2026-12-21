@@ -5,6 +5,7 @@ from collections.abc import Mapping, Sequence
 
 from discord.utils import escape_markdown
 
+from core.balances import PersonTotals, totals_for
 from core.models import Item, Person, SplitType
 from core.money import format_cents
 from services.grocery import BalanceReport, JoinResult, SettleResult, ShoppingList, TripReport
@@ -158,7 +159,7 @@ def undone(report: TripReport) -> str:
     )
 
 
-def balances(report: BalanceReport) -> str:
+def balances(report: BalanceReport, viewer: Person | None = None) -> str:
     if not report.balances:
         return "✅ Everyone's square. Nobody owes anything."
     lines = ["💰 **Who owes whom**"]
@@ -167,8 +168,19 @@ def balances(report: BalanceReport) -> str:
         f"{_person(report.people, balance.creditor_id)} **{format_cents(balance.amount_cents)}**"
         for balance in report.balances
     ]
+    if viewer is not None:
+        lines.append(_your_totals(totals_for(report.balances, viewer.id)))
     lines.append("After paying someone back, run `/settle` with their name.")
     return "\n".join(lines)
+
+
+def _your_totals(totals: PersonTotals) -> str:
+    parts = []
+    if totals.owes_cents:
+        parts.append(f"you owe **{format_cents(totals.owes_cents)}**")
+    if totals.owed_cents:
+        parts.append(f"you're owed **{format_cents(totals.owed_cents)}**")
+    return "**You:** " + (" and ".join(parts) if parts else "you're square") + "."
 
 
 def settled(result: SettleResult, actor: Person) -> str:

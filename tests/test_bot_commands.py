@@ -231,10 +231,11 @@ def test_balance_and_settle(chat):
     _jackson_sam_alex_with_milk(chat)
     chat.run("paid", by="Sam")
 
-    assert chat.run("balance").text.splitlines()[:3] == [
+    assert chat.run("balance").text.splitlines()[:4] == [
         "💰 **Who owes whom**",
         "• Jackson owes Sam **$3.34**",
         "• Alex owes Sam **$3.33**",
+        "**You:** you owe **$3.34**.",
     ]
     assert chat.run("settle", person="Sam").text == "✅ Settled up: Jackson paid Sam back $3.34."
     assert "Jackson" not in chat.run("balance").text
@@ -273,3 +274,14 @@ def test_every_spec_command_exists(chat):
     spec_commands = {"join", "add", "price", "remove", "list", "paid", "trip", "balance", "settle", "help", "join-as"}
     registered = {command.name for command in chat.bot.tree.get_commands()}
     assert spec_commands <= registered
+
+
+def test_balance_shows_your_own_totals(chat):
+    chat.run("join")
+    chat.run("join", user=SAM)
+    chat.run("add", item="milk", price="10")
+
+    chat.run("paid", user=SAM)
+
+    assert "**You:** you owe **$5.00**." in chat.run("balance").text
+    assert "**You:** you're owed **$5.00**." in chat.run("balance", user=SAM).text

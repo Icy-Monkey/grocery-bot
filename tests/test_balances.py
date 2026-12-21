@@ -47,3 +47,13 @@ def test_balance_between_two_people_only():
     debts = [debt(SAM, JACKSON, 1000), debt(JACKSON, SAM, 400), debt(ALEX, JACKSON, 999)]
 
     assert balance_between(debts, JACKSON, SAM) == Balance(SAM, JACKSON, 600)
+
+
+def test_totals_for_one_person():
+    from core.balances import PersonTotals, totals_for
+
+    balances = [Balance(JACKSON, SAM, 334), Balance(ALEX, JACKSON, 500), Balance(ALEX, SAM, 100)]
+
+    assert totals_for(balances, JACKSON) == PersonTotals(owes_cents=334, owed_cents=500)
+    assert totals_for(balances, SAM) == PersonTotals(owes_cents=0, owed_cents=434)
+    assert totals_for([], JACKSON) == PersonTotals(owes_cents=0, owed_cents=0)
