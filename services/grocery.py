@@ -155,6 +155,8 @@ class GroceryService:
         """
         person = self._storage.find_person_by_discord_id(group_id, discord_user_id)
         if person is None:
+            if self._storage.find_person_by_discord_id(group_id, discord_user_id, include_left=True):
+                raise GroceryError("You left the group. Use /join to come back.")
             raise GroceryError("You're not in the group yet. Use /join first.")
         if current_name and current_name != person.display_name:
             self._storage.rename_person(person.id, current_name)
