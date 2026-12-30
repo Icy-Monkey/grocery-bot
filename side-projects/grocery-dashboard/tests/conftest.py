@@ -12,7 +12,8 @@ import pytest
 
 from dashboard.data import use_grocery_bot
 
-BOT_DIR = Path(os.environ.get("GROCERY_BOT_DIR", Path(__file__).resolve().parents[2] / "grocery-bot"))
+# Default: the grocery-bot repo this folder lives in (three folders up).
+BOT_DIR = Path(os.environ.get("GROCERY_BOT_DIR", Path(__file__).resolve().parents[3]))
 use_grocery_bot(BOT_DIR)
 
 from services.grocery import GroceryService, PersonRef, SplitRequest  # noqa: E402

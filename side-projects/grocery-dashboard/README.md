@@ -1,6 +1,6 @@
 # grocery-dashboard
 
-A read-only web dashboard for [grocery-bot](../grocery-bot)'s database: the
+A read-only web dashboard for [grocery-bot](../..)'s database: the
 shopping list, who owes whom, spending per week, each person's share, top
 items, and recent trips, in your browser.
 
@@ -11,7 +11,7 @@ It's a second **adapter** beside the Discord bot: it calls grocery-bot's own
 
 ```bash
 cd grocery-dashboard
-python3 -m dashboard                 # uses ../grocery-bot and its grocery.db
+python3 -m dashboard                 # uses the grocery-bot repo it lives in, and its grocery.db
 ```
 
 Then open <http://127.0.0.1:8765>. Press `Ctrl+C` to stop.
@@ -59,4 +59,4 @@ venv/bin/pytest
 ```
 
 Tests build their own databases with grocery-bot's code (set
-`GROCERY_BOT_DIR` if grocery-bot isn't next to this folder).
+`GROCERY_BOT_DIR` to use a different grocery-bot folder).

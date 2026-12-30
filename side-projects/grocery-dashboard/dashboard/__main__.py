@@ -5,7 +5,7 @@ import logging
 import sys
 from pathlib import Path
 
-DEFAULT_BOT_DIR = Path(__file__).resolve().parent.parent.parent / "grocery-bot"
+DEFAULT_BOT_DIR = Path(__file__).resolve().parents[3]  # the grocery-bot repo this folder lives in
 
 
 def main() -> None:
