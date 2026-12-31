@@ -2,6 +2,17 @@
 
 All notable changes to this project, newest first.
 
+## [v1.4] Talk to the bot
+
+### Added
+- @mention the bot (or reply to it) and say what you want in everyday words:
+  `@Grocery Bot can u add milk into the cart`. It adds the item, asks for the
+  kind, the price and the split, and reads an answer like
+  `Lactaid 2%, 4.99, everyone`. Every reply repeats the item, price, who
+  shares it and each person's share (decision 0011).
+- Unclear messages get "Are you asking me to ...?"; `I paid` asks for a yes
+  before recording debts; a price for something not on the list offers to add it.
+
 ## [Unreleased: v1.3] (branch `next/v1.3`)
 
 ### Added

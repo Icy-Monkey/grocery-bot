@@ -12,6 +12,32 @@ fairly to the cent, and tracks who owes whom.
 /settle Sam                   → ✅ Settled up: Sam paid Jackson back $1.33.
 ```
 
+## Talk to it
+
+You don't need slash commands: @mention the bot (or reply to one of its
+messages) and say what you want in your own words.
+
+```
+@Grocery Bot can u add milk into the cart
+  → Added milk #1 · no price yet · split among everyone
+    • Which brand or kind of milk would you like?
+    • How much is it?
+    • How should we split it? (everyone, just me, me and Sam...)
+Lactaid 2%, 4.99, everyone
+  → Got it! Updated: Lactaid 2% milk #1 · $4.99 · split among everyone:
+    Jackson $1.67, Sam $1.66, Alex $1.66
+```
+
+- Every reply repeats the item, its price, who shares it and each share.
+- Say it all at once to skip the questions: `add eggs for 3.50, just for me`.
+- Other things it understands: `milk is 4.99`, `the chips are for me and Sam`,
+  `take the bread off`, `what's on the list?`, `who owes what?`, `I paid`
+  (it asks you to confirm first), `count me in`, `help`.
+- If it isn't sure, it asks: "Are you asking me to add paper towels to the
+  list?" Say yes or no. If it can't tell at all, it says so and shows examples.
+- It understands by word patterns, not AI, so it costs nothing and never sends
+  your messages anywhere. See [decision 0011](docs/decisions/0011-chatting-with-the-bot.md).
+
 ## Commands
 
 | Command | What it does |

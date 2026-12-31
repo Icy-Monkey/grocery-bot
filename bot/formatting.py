@@ -267,6 +267,7 @@ def help_text(commands: Sequence[tuple[str, str]]) -> str:
         "Tips: name several items with commas (`/add milk, eggs`). "
         "In `split`, use `me`, `everyone`, or names (`split:Sam, Alex`)."
     )
+    lines.append("Or just @ me and say it in your own words: `@Grocery Bot add milk for 4.99, split evenly`.")
     return "\n".join(lines)
 
 
