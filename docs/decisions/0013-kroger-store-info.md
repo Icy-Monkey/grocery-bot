@@ -35,13 +35,29 @@ for Locations and Products.
   only works on the thread that opened it (a test caught this).
 - **Off by default.** Without `KROGER_CLIENT_ID`/`KROGER_CLIENT_SECRET` the
   bot works as before and says how to turn store info on.
-- **Ranking.** Kroger's own order isn't "best for this list item", so
-  `best_matches` sorts by: how many of your words match, then no flavour you
-  didn't ask for, then in stock, then cheapest.
+- **Ranking.** `best_matches` sorts by: how many of your words match (only in
+  the part of the name before "with"/"in": "refried beans with salsa" isn't
+  salsa), then no flavour/diet/deli you didn't ask for, then in stock, then
+  has a price, then **Kroger's own order**. A first version ended with
+  "cheapest", but on real searches that picked 16 oz milk bottles and
+  90-second rice pouches; the store's order puts the usual product first.
+- **"Cheapest" means price per amount.** Package sizes are read into fl oz, oz
+  or items with exact fractions. When a size is ambiguous (Kroger writes both
+  "10 tortillas, 17.5 oz in all" and "4 yogurts of 5.3 oz each" as
+  `N ct / M oz`) there is no unit price: a wrong one is worse than none.
+  Products are compared in whichever kind (volume, weight, count) most of
+  them are sold by.
+- **Estimates, not prices.** Hints and the `/list` estimate never set a price
+  on the list: what you pay is what you enter. The estimate is labelled
+  "best matches" and lists what wasn't found.
+- **Defensive reading.** Kroger's JSON is read so a field of the wrong type is
+  treated as missing (found by fuzzing: 20,000 random shapes, 9 kinds of crash
+  before, 0 after). Several lookups at once share one login (a lock), and a
+  token Kroger ends early is renewed and retried once.
 - **Caching.** The token is reused until a minute before it expires; a search
   is reused for 10 minutes, to stay well under the daily limit.
 
 ## Later
 
 - Kroger login per person and "add the list to my Kroger cart".
-- Suggesting the store's price when the bot asks "how much was it?".
+- "Use the store price" as an answer to "how much was it?".

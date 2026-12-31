@@ -78,7 +78,14 @@ Kroger's free public API. Do this once:
 3. Restart the bot. Its log says `Store info is on: connected to Kroger`.
 4. In Discord, pick your store: `/store zip:98105 chain:QFC`.
 
-Then try `/find eggs`, or ask `@Grocery Bot do they have oat milk?`. The free
+Then try `/find eggs`, or ask things like:
+
+- `@Grocery Bot do they have oat milk?` · `where are the eggs?` · `is the coffee on sale?`
+- `@Grocery Bot whats the cheapest peanut butter` (ranked by price per ounce)
+- `@Grocery Bot what's cheaper, almond milk or oat milk?`
+
+Adding an item without a price shows what your store charges, and `/list`
+estimates what the unpriced items will cost. The free
 plan allows thousands of searches a day, and the bot reuses a search for 10
 minutes. Kroger's API can't place orders, so the bot only looks things up. See
 [decision 0013](docs/decisions/0013-kroger-store-info.md).

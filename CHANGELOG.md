@@ -16,6 +16,29 @@ All notable changes to this project, newest first.
   `KROGER_CLIENT_SECRET` settings (off when empty).
 - Checked against the live API: Kroger repeats the regular price as the
   "promo" price when nothing is on sale, so only a lower promo counts.
+- **Price hints:** adding an item without a price ends with what your store
+  charges for it (several items are looked up at once).
+- **List estimate:** `/list` and "what's on the list?" add "About $36.49 more
+  at QFC for 7 unpriced items". Nothing on the list changes.
+- **Cheapest:** "the cheapest milk", "whats the cheapest peanut butter" or
+  answering "the cheapest ones" rank by price per amount (package sizes like
+  `1/2 gal`, `12 cans / 12 fl oz`, `4 sticks / 16 oz` are read; unclear ones
+  get no unit price instead of a wrong one) and show it like a shelf tag:
+  `7.8¢/fl oz`, `$2.12/lb`, `$0.22 each`.
+- **Compare:** "what's cheaper, almond milk or oat milk?", "is 2% or whole
+  milk cheaper", "coke vs pepsi".
+- **More store questions:** "where are the eggs", "which aisle is the pasta
+  in", "is the coffee on sale?", "any deals on chicken?", "are bananas in
+  stock". Asking about another chain says which store was checked.
+- **Better matches:** the store's own order instead of "cheapest first" (which
+  picked 16 oz milk bottles); no flavours, deli slices, diet or decaf unless
+  asked; "refried beans with salsa" isn't salsa; "BIG DEAL!" is dropped from
+  names; "a dozen eggs", "2 lbs ground beef" and emoji are trimmed from searches.
+- `/store` accepts zip+4 (`98105-1234`) and `fredmeyer`.
+- **Robustness:** fuzzing found 9 ways odd Kroger JSON could crash the
+  readers (now 0); lookups that start together share one login; an expired
+  token is renewed and retried once; 23,000 random chat messages caused no
+  errors. Item names now need a letter or emoji, and mentions are dropped.
 
 ## [v1.5] Chat that copes with real messages
 
