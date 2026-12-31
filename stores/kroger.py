@@ -11,6 +11,7 @@ Paths were checked against the live API: /connect/oauth2/token, /locations,
 import base64
 import json
 import logging
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -41,6 +42,7 @@ class KrogerClient:
         self._clock = clock
         self._token: str | None = None
         self._token_expires = 0.0
+        self._token_lock = threading.Lock()  # several lookups at once share one login
         self._cache: dict[tuple, tuple[float, list]] = {}
 
     # --- What the bot uses ---
@@ -49,7 +51,7 @@ class KrogerClient:
         """Stores near a zip code; chain like 'FRED' or 'QFC' keeps only that chain."""
         data = self._get("/locations", {"filter.zipCode.near": zip_code, "filter.radiusInMiles": "15",
                                         "filter.limit": "50" if chain else str(limit)})
-        stores = [store for item in data.get("data", []) if (store := location_from_json(item))]
+        stores = [store for item in _results(data) if (store := location_from_json(item))]
         if chain:
             stores = [store for store in stores if chain in store.chain.upper() or chain in store.name.upper()]
         return stores[:limit]
@@ -67,7 +69,7 @@ class KrogerClient:
         if location_id:
             params["filter.locationId"] = location_id
         data = self._get("/products", params)
-        products = [product for item in data.get("data", []) if (product := product_from_json(item))]
+        products = [product for item in _results(data) if (product := product_from_json(item))]
         self._cache[key] = (self._clock(), products)
         return products
 
@@ -82,9 +84,14 @@ class KrogerClient:
     # --- HTTP ---
 
     def _access_token(self) -> str:
-        """Log in with the app key ('client credentials'); reuse the token until a minute before it expires."""
-        if self._token and self._clock() < self._token_expires - 60:
-            return self._token
+        """Log in with the app key ('client credentials'); reuse the token until a minute before it expires.
+        The lock makes lookups that start together wait for one login instead of each logging in."""
+        with self._token_lock:
+            if self._token and self._clock() < self._token_expires - 60:
+                return self._token
+            return self._log_in()
+
+    def _log_in(self) -> str:
         basic = base64.b64encode(f"{self._client_id}:{self._client_secret}".encode()).decode()
         body = urllib.parse.urlencode({"grant_type": "client_credentials", "scope": "product.compact"}).encode()
         request = urllib.request.Request(
@@ -94,21 +101,34 @@ class KrogerClient:
         reply = self._send(request, what="log in to Kroger")
         if not reply.get("access_token"):
             raise StoreError("Kroger didn't send a login token back. Try again in a bit.")
-        self._token = reply["access_token"]
-        self._token_expires = self._clock() + float(reply.get("expires_in", 1800))
+        try:
+            lifetime = min(max(float(reply.get("expires_in", 1800)), 120.0), 86400.0)
+        except (TypeError, ValueError):
+            lifetime = 1800.0  # Kroger's usual 30 minutes
+        self._token = str(reply["access_token"])
+        self._token_expires = self._clock() + lifetime
         return self._token
 
     def _get(self, path: str, params: dict[str, str]) -> dict:
         url = f"{self.base_url}{path}?{urllib.parse.urlencode(params)}"
-        request = urllib.request.Request(
-            url, headers={"Authorization": f"Bearer {self._access_token()}", "Accept": "application/json"}
-        )
-        return self._send(request, what="reach Kroger")
+        for attempt in (1, 2):
+            request = urllib.request.Request(
+                url, headers={"Authorization": f"Bearer {self._access_token()}", "Accept": "application/json"}
+            )
+            try:
+                return self._send(request, what="reach Kroger")
+            except _TokenExpired:
+                if attempt == 2:
+                    raise StoreError("Kroger keeps asking me to log in again. Try again in a bit.") from None
+        raise AssertionError("unreachable")
 
     def _send(self, request: urllib.request.Request, what: str) -> dict:
         try:
             with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
-                return json.load(response)
+                reply = json.load(response)
+            if not isinstance(reply, dict):
+                raise ValueError(f"expected a JSON object, got {type(reply).__name__}")
+            return reply
         except urllib.error.HTTPError as error:
             log.warning("Kroger said %s for %s", error.code, request.full_url.split("?")[0])
             if error.code == 401 and "oauth2/token" in request.full_url:
@@ -116,11 +136,22 @@ class KrogerClient:
                     "Kroger didn't accept the app key. Check KROGER_CLIENT_ID and KROGER_CLIENT_SECRET in .env."
                 ) from None
             if error.code == 401:
-                self._token = None  # expired early: the next call logs in again
-                raise StoreError("Kroger asked me to log in again. Please try once more.") from None
+                with self._token_lock:
+                    self._token = None  # expired early: log in again and retry once (see _get)
+                raise _TokenExpired() from None
             if error.code == 429:
                 raise StoreError("Kroger says I've asked too many times today. Try again tomorrow.") from None
             raise StoreError(f"Couldn't {what} (it said {error.code}). Try again in a bit.") from None
         except (OSError, ValueError) as error:  # no internet, timeout, or not JSON
             log.warning("Couldn't %s: %s", what, error)
             raise StoreError(f"Couldn't {what} right now. Try again in a bit.") from None
+
+
+class _TokenExpired(Exception):
+    """Kroger said 401 to a token we thought was still good."""
+
+
+def _results(reply: dict) -> list:
+    """The 'data' list of a reply; anything else counts as no results."""
+    data = reply.get("data")
+    return data if isinstance(data, list) else []

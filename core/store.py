@@ -63,60 +63,86 @@ class StoreProduct:
         return (self.stock or "").upper().startswith("TEMPORARILY_OUT")
 
 
+MAX_PRICE_CENTS = 1_000_000  # $10,000: anything above is a mistake in the data, not a grocery
+
+
 def dollars_to_cents(value: object) -> int | None:
-    """Kroger sends prices as dollars (3.49). Decimal keeps it exact: int(4.35 * 100) would give 434."""
-    if isinstance(value, bool) or value is None:
+    """Kroger sends prices as dollars (3.49). Decimal keeps it exact: int(4.35 * 100) would give 434.
+    None for anything that isn't a sensible price: 0 (Kroger's "no sale price"), negative, NaN, infinite, huge."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return None
     try:
-        cents = Decimal(str(value)) * 100
+        cents = Decimal(str(value).strip()) * 100
+        if not cents.is_finite() or cents <= 0 or cents > MAX_PRICE_CENTS or cents != cents.to_integral_value():
+            return None
     except InvalidOperation:
         return None
-    if cents <= 0 or cents != cents.to_integral_value():
-        return None  # Kroger uses 0 for "no sale price"
     return int(cents)
+
+
+# Kroger's JSON is read defensively: a field of the wrong type is treated as missing, never a crash.
+
+def _dict(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _list(value: object) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _text(value: object) -> str:
+    """Text fields: strings and plain numbers only ('[{}]' is not a product name)."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return ""
+    return str(value).strip()
+
+
+def _id(value: object) -> str | None:
+    text = _text(value)
+    return text if text and isinstance(value, (str, int)) else None
 
 
 def location_from_json(data: object) -> StoreLocation | None:
     """One store from the Locations API."""
-    if not isinstance(data, dict) or not data.get("locationId"):
+    data = _dict(data)
+    location_id = _id(data.get("locationId"))
+    if location_id is None:
         return None
-    address = data.get("address") or {}
-    street = address.get("addressLine1", "")
-    place = " ".join(part for part in (address.get("state", ""), address.get("zipCode", "")) if part)
-    full = ", ".join(part for part in (street, address.get("city", ""), place) if part)
-    return StoreLocation(str(data["locationId"]), str(data.get("chain", "")), str(data.get("name", "")), full)
+    address = _dict(data.get("address"))
+    place = " ".join(part for part in (_text(address.get("state")), _text(address.get("zipCode"))) if part)
+    full = ", ".join(part for part in (_text(address.get("addressLine1")), _text(address.get("city")), place) if part)
+    return StoreLocation(location_id, _text(data.get("chain")), _text(data.get("name")), full)
 
 
 def product_from_json(data: object) -> StoreProduct | None:
     """One product from the Products API. Price, aisle and stock only come when a store was given."""
-    if not isinstance(data, dict) or not data.get("productId"):
+    data = _dict(data)
+    product_id = _id(data.get("productId"))
+    if product_id is None:
         return None
-    items = data.get("items") or [{}]
-    item = items[0] if isinstance(items[0], dict) else {}
-    price = item.get("price") or {}
+    item = _dict((_list(data.get("items")) or [{}])[0])
+    price = _dict(item.get("price"))
     regular, promo = dollars_to_cents(price.get("regular")), dollars_to_cents(price.get("promo"))
     if regular is not None and promo is not None and promo >= regular:
         promo = None  # Kroger repeats the regular price as "promo" when there's no sale
-    aisle = _aisle(data.get("aisleLocations") or [])
+    stock = _text(_dict(item.get("inventory")).get("stockLevel")) or None
     return StoreProduct(
-        product_id=str(data["productId"]),
-        upc=str(data.get("upc", "")),
-        description=_without_ads(_plain(str(data.get("description", "")))),
-        brand=_plain(str(data.get("brand", ""))),
-        size=str(item.get("size", "")),
+        product_id=product_id,
+        upc=_text(data.get("upc")),
+        description=_without_ads(_plain(_text(data.get("description")))),
+        brand=_plain(_text(data.get("brand"))),
+        size=_text(item.get("size")),
         price_cents=regular,
         sale_cents=promo,
-        aisle=aisle,
-        stock=(item.get("inventory") or {}).get("stockLevel"),
+        aisle=_aisle(_list(data.get("aisleLocations"))),
+        stock=stock,
     )
 
 
 def _aisle(locations: list) -> str | None:
-    if not locations or not isinstance(locations[0], dict):
-        return None
-    first = locations[0]
-    number = str(first.get("number", "")).strip()
-    description = str(first.get("description", "")).strip()
+    first = _dict(locations[0]) if locations else {}
+    number = _text(first.get("number"))
+    description = _text(first.get("description"))
     if number and number != "0":
         return f"Aisle {number}"
     return description.title() or None
