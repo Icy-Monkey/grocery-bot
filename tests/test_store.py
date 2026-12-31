@@ -156,7 +156,7 @@ from core.store import Search, search_for, zip_code  # noqa: E402
     ("bananas 🍌", "bananas", False),
     ("the cheapest milk", "milk", True),
     ("cheap eggs", "eggs", True),
-    ("oat milk on sale", "oat milk", True),
+    ("oat milk cheapest", "oat milk", True),
     ("half and half", "half and half", False),  # a product, not an amount
     ("ben & jerry's", "ben & jerry's", False),
     ("2% milk", "2% milk", False),
@@ -249,3 +249,31 @@ def test_cheapest_compares_the_most_common_kind():
 def test_shelf_tags_are_dropped(description, expected):
     product = product_from_json({"productId": "1", "description": description})
     assert product.description == expected
+
+
+def test_on_sale_is_its_own_wish():
+    assert search_for("coffee on sale") == Search("coffee", False, True)
+    assert search_for("chicken on sale") == Search("chicken", False, True)  # what chat sends for "any deals on chicken?"
+    products = [StoreProduct("1", "", "Folgers Coffee", "", "", 999, None, None, None),
+                StoreProduct("2", "", "Starbucks Coffee", "", "", 1299, 899, None, None)]
+    assert best_matches(products, "coffee")[0].product_id == "1"
+    assert best_matches(products, "coffee", on_sale=True)[0].product_id == "2"
+
+
+@pytest.mark.parametrize("description, item", [
+    ("Rosarita No Fat Refried Beans with Zesty Salsa", "salsa"),
+    ("Quaker Instant Oatmeal with Bananas", "bananas"),
+    ("Del Monte Peaches in Heavy Syrup", "syrup"),
+])
+def test_an_ingredient_is_not_the_product(description, item):
+    products = [StoreProduct("other", "", description, "", "16 oz", 100, None, None, None),
+                StoreProduct("real", "", f"Kroger {item.title()}", "", "16 oz", 299, None, None, None)]
+    assert best_matches(products, item)[0].product_id == "real"
+    assert best_matches(products, item, cheapest=True)[0].product_id == "real"
+
+
+def test_diet_only_when_asked():
+    products = [StoreProduct("diet", "", "Diet Coke Soda Bottle", "", "2 liter", 179, None, None, None),
+                StoreProduct("coke", "", "Coca-Cola Classic Soda Bottle", "", "2 liter", 299, None, None, None)]
+    assert best_matches(products, "coke")[0].product_id == "coke"
+    assert best_matches(products, "diet coke")[0].product_id == "diet"

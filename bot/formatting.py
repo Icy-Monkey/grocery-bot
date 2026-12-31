@@ -443,6 +443,9 @@ def found(result: FindResult) -> str:
     if not result.products:
         return f"I couldn't find **{query}** at {where}. Try other words, like a brand or a simpler name."
     heading = "cheapest first, by price per amount" if result.cheapest else None
+    if result.on_sale and result.products:
+        sales = sum(1 for product in result.products if product.best_price_cents != product.price_cents)
+        heading = "on sale now" if sales else "nothing on sale right now"
     lines = [f"🔎 **{query}** at {where}" + (f" ({heading}):" if heading else ":")]
     lines += [f"{number}. {product_line(product, show_unit_price=result.cheapest)}"
               for number, product in enumerate(result.products, start=1)]
@@ -455,8 +458,40 @@ def price_hints(results: Sequence[FindResult]) -> str:
     if not hits:
         return ""
     where = escape_markdown(hits[0].store.short_name)
+    at = f"Cheapest at {where}" if hits[0].cheapest else f"At {where}"
+
+    def line(hit: FindResult) -> str:
+        return product_line(hit.products[0], show_unit_price=hit.cheapest)
+
     if len(hits) == 1:
-        return f"💡 At {where}: {product_line(hits[0].products[0])}"
-    lines = [f"💡 At {where}:"]
-    lines += [f"• {escape_markdown(hit.query)}: {product_line(hit.products[0])}" for hit in hits]
+        return f"💡 {at}: {line(hits[0])}"
+    lines = [f"💡 {at}:"]
+    lines += [f"• {escape_markdown(hit.query)}: {line(hit)}" for hit in hits]
+    return "\n".join(lines)
+
+
+def compared(results: Sequence[FindResult]) -> str:
+    """'almond milk or oat milk': the cheapest of each, by price per amount, and which wins."""
+    where = escape_markdown(results[0].store.short_name)
+    lines = [f"⚖️ At {where}, cheapest of each by price per amount:"]
+    priced = []
+    for result in results:
+        name = escape_markdown(result.query)
+        if not result.products:
+            lines.append(f"• {name}: not found")
+            continue
+        best = result.products[0]
+        lines.append(f"• {name}: {product_line(best, show_unit_price=True)}")
+        unit = unit_price(best)
+        if unit:
+            priced.append((unit, name))
+    kinds = {unit[1] for unit, _ in priced}
+    if len(priced) == len(results) and len(kinds) == 1:
+        (cheaper_unit, cheaper), (dearer_unit, _) = sorted(priced, key=lambda pair: pair[0][0])
+        if cheaper_unit[0] == dearer_unit[0]:
+            lines.append("They cost the same per amount.")
+        else:
+            lines.append(f"**{cheaper}** is cheaper per amount.")
+    elif len(priced) == len(results):
+        lines.append("They're sold in different ways (by weight vs. by volume), so I can't compare them directly.")
     return "\n".join(lines)

@@ -250,3 +250,63 @@ def test_kroger_failing_never_spoils_adding(room, storage):
     _with_store(room, storage, Down())
     reply = room.say(f"<@{BOT_ID}> add milk")
     assert reply.startswith("Added **milk**") and "💡" not in reply and "Couldn't" not in reply
+
+
+from bot.chat import compared_items  # noqa: E402
+
+
+@pytest.mark.parametrize("item, parts", [
+    ("oat milk", ["oat milk"]),
+    ("almond milk or oat milk", ["almond milk", "oat milk"]),
+    ("2% or whole milk", ["2% milk", "whole milk"]),
+    ("salted or unsalted butter", ["salted butter", "unsalted butter"]),
+    ("coke or pepsi", ["coke", "pepsi"]),
+    ("coke vs pepsi", ["coke", "pepsi"]),
+    ("coke, pepsi or dr pepper", ["coke", "pepsi", "dr pepper"]),
+    ("a, b, c or d", ["a, b, c or d"]),  # too many to compare
+])
+def test_compared_items(item, parts):
+    assert compared_items(item) == parts
+
+
+def test_compare_two_items(room, storage):
+    _with_store(room, storage)
+    reply = room.say(f"<@{BOT_ID}> what's cheaper, 1% milk or lactaid?")
+    assert reply.startswith("⚖️ At QFC - University Village, cheapest of each by price per amount:")
+    assert "• 1% milk: **QFC 1% Lowfat Milk Half Gallon** (1/2 gal): **$2.89** · 4.5¢/fl oz" in reply
+    assert "• lactaid: **Lactaid 2% Milk** (96 fl oz): **$6.99** · 7.3¢/fl oz · Aisle 100 · ⚠️ out of stock" in reply
+    assert reply.endswith("**1% milk** is cheaper per amount.")
+
+
+def test_store_question_without_an_item(room, storage):
+    _with_store(room, storage)
+    assert "Which item do you mean?" in room.say(f"<@{BOT_ID}> where is it?")
+
+
+def test_store_questions_find_the_item(room, storage):
+    _with_store(room, storage)
+    assert "🔎 **eggs** at QFC" in room.say(f"<@{BOT_ID}> where are the eggs")
+    assert "🔎 **cheapest eggs** at QFC - University Village (cheapest first" in room.say(f"<@{BOT_ID}> whats the cheapest eggs")
+    assert "(on sale now)" in room.say(f"<@{BOT_ID}> any deals on eggs?")
+
+
+def test_asking_about_another_chain_says_which_store_was_checked(room, storage):
+    _with_store(room, storage)
+    reply = room.say(f"<@{BOT_ID}> does fred meyer have eggs?")
+    assert reply.endswith("(I checked your group's store, QFC - University Village. To switch, use `/store`.)")
+    assert "I checked" not in room.say(f"<@{BOT_ID}> does qfc have eggs?")
+
+
+@pytest.mark.parametrize("answer", ["the cheapest ones", "cheapest", "whatever's cheapest", "the cheap ones", "cheapest they have"])
+def test_answering_cheapest_keeps_the_name_and_shows_the_cheapest(room, storage, answer):
+    _with_store(room, storage)
+    room.say(f"<@{BOT_ID}> add eggs")
+    reply = room.say(answer)
+    assert reply.startswith("Okay, leaving it as is: **eggs** `#")
+    assert "💡 Cheapest at QFC - University Village: **Simple Truth Natural Large Brown Eggs** (18 ct): **$6.00** on sale (usually $6.79) · $0.33 each" in reply
+
+
+def test_skip_shows_no_hint_again(room, storage):
+    _with_store(room, storage)
+    room.say(f"<@{BOT_ID}> add eggs")
+    assert "💡" not in room.say("skip")

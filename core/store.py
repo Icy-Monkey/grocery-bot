@@ -162,7 +162,8 @@ _FILLER = re.compile(
     r"liters?|ct|count)\b\s*)+",
     re.I,
 )
-_CHEAPEST = re.compile(r"\b(?:cheapest|cheaper|cheap|least\s+expensive|lowest\s+price|on\s+sale|budget)\b", re.I)
+_CHEAPEST = re.compile(r"\b(?:cheapest|cheaper|cheap|least\s+expensive|lowest\s+price|budget)\b", re.I)
+_ON_SALE = re.compile(r"\b(?:on\s+sale|deals?|discounted|specials?)\b", re.I)
 
 
 # --- Unit prices: "$4.99 for 1/2 gal" is cheaper than "$2.19 for 1 pt" ---
@@ -245,6 +246,7 @@ def unit_price(product: "StoreProduct") -> tuple[Fraction, str] | None:
 class Search:
     term: str  # what to ask the store for: "eggs"
     cheapest: bool  # they asked for the cheapest one
+    on_sale: bool = False  # they asked what's on sale: sale items first
 
 
 def search_for(item: str) -> Search:
@@ -254,26 +256,30 @@ def search_for(item: str) -> Search:
     text = re.sub(r"\([^)]*\)", " ", item)  # list amounts: "milk (2 gallons)"
     text = re.sub(r"[^\w\s%&'.-]", " ", text)  # emoji and symbols
     cheapest = bool(_CHEAPEST.search(text))
-    text = _CHEAPEST.sub(" ", text)
+    on_sale = bool(_ON_SALE.search(text))
+    text = _ON_SALE.sub(" ", _CHEAPEST.sub(" ", text))
     text = " ".join(text.split())
     trimmed = _FILLER.sub("", text).strip()
     if len(trimmed) >= 3 and trimmed.lower() not in ("and half",):  # "half and half" is a product
         text = trimmed
-    return Search(text, cheapest)
+    return Search(text, cheapest, on_sale)
 
 
 # Words that make a product a different kind of thing: "1% milk" shouldn't pick chocolate milk,
 # and "chicken breast" shouldn't pick deli slices.
 _FLAVOURS = {"chocolate", "strawberry", "vanilla", "banana", "coffee", "flavored", "flavoured", "caramel", "mocha",
-             "deli", "lunchmeat"}
+             "deli", "lunchmeat", "diet", "zero sugar", "sugar free", "decaf", "caffeine free"}
 
 
-def best_matches(products: list[StoreProduct], item: str, limit: int = 3, cheapest: bool = False) -> list[StoreProduct]:
+def best_matches(
+    products: list[StoreProduct], item: str, limit: int = 3, cheapest: bool = False, on_sale: bool = False
+) -> list[StoreProduct]:
     """The products most like what's on the list: all of the item's words in the description first,
     then no flavour you didn't ask for, then in stock, then with a price, then the store's own order.
     'Lactaid 2% milk' prefers Lactaid. Not "cheapest first": that picks 16 oz bottles of milk and
     90-second rice pouches, while the store's order puts the usual product first (checked on real searches).
-    With cheapest=True (they asked for "the cheapest milk"), the lowest price wins among good matches."""
+    With cheapest=True (they asked for "the cheapest milk"), the lowest price wins among good matches;
+    with on_sale=True ("is the coffee on sale?"), products on sale come first."""
     words = [word for word in re.findall(r"[\w%']+", re.sub(r"\([^)]*\)", " ", item.lower())) if len(word) > 1]
 
     # For "cheapest": compare price per fl oz / oz / item, in whichever kind most products are sold by.
@@ -284,7 +290,9 @@ def best_matches(products: list[StoreProduct], item: str, limit: int = 3, cheape
     def score(numbered: tuple[int, StoreProduct]) -> tuple:
         store_order, product = numbered
         text = f"{product.brand} {product.description}".lower()
-        found = sum(1 for word in words if word in text)
+        # "Refried Beans with Zesty Salsa" isn't salsa: only the part before "with"/"in" says what it is.
+        main = re.split(r"\s(?:with|in|made\s+with|topped\s+with)\s", text)[0]
+        found = sum(1 for word in words if word in main)
         flavoured = any(flavour in text and flavour not in words for flavour in _FLAVOURS)
         price = product.best_price_cents
         by_price: tuple = ()
@@ -292,6 +300,7 @@ def best_matches(products: list[StoreProduct], item: str, limit: int = 3, cheape
             unit = units.get(product.product_id)
             comparable = unit is not None and unit[1] == common_kind
             by_price = (not comparable, unit[0] if comparable else Fraction(price or 0))
-        return (-found, flavoured, product.out_of_stock, price is None, *by_price, store_order)
+        not_on_sale = on_sale and price == product.price_cents  # best price is the regular one
+        return (-found, flavoured, product.out_of_stock, not_on_sale, price is None, *by_price, store_order)
 
     return [product for _, product in sorted(enumerate(products), key=score)][:limit]

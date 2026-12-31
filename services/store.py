@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from core.errors import GroceryError
-from core.store import MAX_SEARCH_LENGTH, StoreLocation, StoreProduct, best_matches, chain_word, search_for, zip_code
+from core.store import MAX_SEARCH_LENGTH, Search, StoreLocation, StoreProduct, best_matches, chain_word, search_for, zip_code
 from storage.store import Storage
 
 NOT_SET_UP = (
@@ -32,6 +32,7 @@ class FindResult:
     query: str
     products: list[StoreProduct]  # best matches first
     cheapest: bool = False  # they asked for the cheapest: ranked by price per fl oz / lb / item
+    on_sale: bool = False  # they asked what's on sale: sale items first
 
 
 class StoreService:
@@ -82,16 +83,20 @@ class StoreService:
             raise GroceryError(NO_STORE)
         return store
 
-    def find_at(self, store: StoreLocation, query: str, limit: int = 3) -> FindResult:
+    def find_at(self, store: StoreLocation, query: str, limit: int = 3, cheapest: bool = False) -> FindResult:
         """Like find, for a store you already have. Never touches the database, so the bot
         can run it on a helper thread while it waits for the store (SQLite stays on one thread)."""
         query = " ".join(query.split())
         if len(query) > MAX_SEARCH_LENGTH:
             raise GroceryError(f"That's a long name. Try a shorter one (under {MAX_SEARCH_LENGTH} letters), like `oat milk`.")
         search = search_for(query)
+        if cheapest:
+            search = Search(search.term, True, search.on_sale)
         # "Cheapest" needs more to compare: the store's top 10 for "milk" skips its own cheap brand.
-        products = self._require_catalog().search(search.term, store.location_id, limit=50 if search.cheapest else 10)
-        return FindResult(store, query, best_matches(products, search.term, limit, cheapest=search.cheapest), search.cheapest)
+        wide = search.cheapest or search.on_sale  # more to compare
+        products = self._require_catalog().search(search.term, store.location_id, limit=50 if wide else 10)
+        best = best_matches(products, search.term, limit, cheapest=search.cheapest, on_sale=search.on_sale)
+        return FindResult(store, query, best, search.cheapest, search.on_sale)
 
     def _require_catalog(self) -> StoreCatalog:
         if self._catalog is None:

@@ -51,6 +51,7 @@ from services.chat import (
 from ai.ollama import OllamaReader
 from core.errors import GroceryError
 from services.grocery import GroceryService, PaybackResult
+from core.store import chain_word
 from services.store import FindResult, StoreService
 
 log = logging.getLogger(__name__)
@@ -90,8 +91,8 @@ async def answer(
         if reader is not None and chat.needs_reading(group_id, message.author.id, words):
             reading = await _ask_model(reader, words, message.channel)
         result = chat.handle(group_id, message.author.id, message.author.display_name, words, reading)
-        found, store_note = await _look_up(result, stores, group_id)
-        hints = await _price_hints(result, stores, group_id)
+        found, store_note = await _look_up(result, stores, group_id, words)
+        hints = await _price_hints(result, stores, group_id, cheapest=bool(_WANTS_CHEAPEST.search(words)))
         text = reply_text(result, f"@{me.display_name}", found=found, store_note=store_note, hints=hints)
     except Exception:
         log.exception("Chat message failed")
@@ -108,32 +109,74 @@ PICK_A_STORE = (
 )
 
 
+ASK_WHICH_ITEM = "Which item do you mean? Ask like `do they have oat milk?` or `where are the eggs?`"
+
+
 async def _look_up(
-    result: ChatResult, stores: StoreService | None, group_id: int
-) -> tuple[FindResult | None, str | None]:
+    result: ChatResult, stores: StoreService | None, group_id: int, words: str = ""
+) -> tuple[tuple[FindResult, ...] | None, str | None]:
     """For a question about what a store has or charges: look the item up at the group's store.
-    Returns what was found, or a note saying why there's no store info."""
-    if not isinstance(result, QuestionAnswered) or result.topic not in ("store", "price") or not result.item_name:
+    'almond milk or oat milk' looks up both, to compare. Returns what was found, or a note
+    saying why there's no store info."""
+    if not isinstance(result, QuestionAnswered) or result.topic not in ("store", "price"):
         return None, None
     if stores is None or not stores.connected:
-        return None, NO_STORE_YET
+        return None, NO_STORE_YET if result.item_name or result.topic == "store" else None
+    if not result.item_name:
+        return None, ASK_WHICH_ITEM if result.topic == "store" else None
     shop = stores.store_for(group_id)  # database: stays on this thread
     if shop is None:
         return None, PICK_A_STORE
+    names = compared_items(result.item_name)
     try:
-        return await asyncio.to_thread(stores.find_at, shop, result.item_name), None
+        if len(names) > 1:  # compare by price per amount
+            found = await asyncio.gather(*(asyncio.to_thread(stores.find_at, shop, name, 1, True) for name in names))
+        else:
+            found = [await asyncio.to_thread(stores.find_at, shop, names[0])]
     except GroceryError as error:  # Kroger is down, the key stopped working...
         return None, str(error)
+    return tuple(found), other_store_note(words, shop)
+
+
+def compared_items(item: str) -> list[str]:
+    """'almond milk or oat milk' -> both, to compare. '2% or whole milk' -> '2% milk', 'whole milk'
+    (the first borrows the shared last word). One item stays one: ['oat milk']."""
+    parts = [part.strip() for part in re.split(r"\s*,\s*|\s+or\s+|\s+vs\.?\s+|\s+versus\s+", item) if part.strip()]
+    if not 2 <= len(parts) <= 3:
+        return [item]
+    first, last = parts[0], parts[-1]
+    if len(parts) == 2 and len(first.split()) == 1 and len(last.split()) > 1:
+        return [f"{first} {last.split()[-1]}", last]  # "2% or whole milk"
+    return parts
+
+
+def other_store_note(words: str, shop) -> str | None:
+    """'does fred meyer have lacroix' when the group shops at QFC: say which store was checked."""
+    for name in re.findall(r"[a-z][a-z' ]+", words.lower()):
+        for size in (3, 2, 1):
+            tokens = name.split()
+            for start in range(len(tokens) - size + 1):
+                chain = chain_word(" ".join(tokens[start:start + size]))
+                if chain and chain not in shop.chain.upper() and chain not in shop.name.upper():
+                    return (f"(I checked your group's store, {escape_markdown(shop.short_name)}. "
+                            "To switch, use `/store`.)")
+    return None
 
 
 MAX_HINTS = 5  # a long /add list shouldn't mean a long wait
 
 
-async def _price_hints(result: ChatResult, stores: StoreService | None, group_id: int) -> list[FindResult]:
-    """For items just added (or changed) without a price: the best match at the group's store, if one is picked."""
+_WANTS_CHEAPEST = re.compile(r"\b(?:cheapest|cheap|least\s+expensive)\b", re.I)
+
+
+async def _price_hints(
+    result: ChatResult, stores: StoreService | None, group_id: int, cheapest: bool = False
+) -> list[FindResult]:
+    """For items just added (or changed) without a price: the best match at the group's store, if one is picked.
+    After "the cheapest ones", the cheapest match by price per amount."""
     if isinstance(result, ItemsAdded):
         names = [summary.item.name for summary in result.items if summary.item.price_cents is None]
-    elif isinstance(result, ItemUpdated) and result.changed and result.item.item.price_cents is None:
+    elif isinstance(result, ItemUpdated) and (result.changed or cheapest) and result.item.item.price_cents is None:
         names = [result.item.item.name]
     else:
         return []
@@ -145,7 +188,7 @@ async def _price_hints(result: ChatResult, stores: StoreService | None, group_id
 
     async def look_up(name: str) -> FindResult | None:
         try:
-            return await asyncio.to_thread(stores.find_at, shop, name, 1)
+            return await asyncio.to_thread(stores.find_at, shop, name, 1, cheapest)
         except GroceryError as error:  # a hint is extra: never let it spoil the reply
             log.warning("Skipped the store price hint for %r: %s", name, error)
             return None
@@ -223,7 +266,7 @@ def reply_text(
     result: ChatResult,
     me: str = "@Grocery Bot",
     *,
-    found: FindResult | None = None,
+    found: Sequence[FindResult] | None = None,
     store_note: str | None = None,
     hints: Sequence[FindResult] = (),
 ) -> str:
@@ -234,7 +277,7 @@ def reply_text(
     return f"{text}\n{extra}" if extra else text
 
 
-def _reply_text(result: ChatResult, me: str, found: FindResult | None, store_note: str | None) -> str:
+def _reply_text(result: ChatResult, me: str, found: Sequence[FindResult] | None, store_note: str | None) -> str:
     if isinstance(result, ItemsAdded):
         return _added(result, me)
     if isinstance(result, ItemUpdated):
@@ -370,9 +413,16 @@ NO_STORE_YET = (
 )
 
 
-def _question_reply(result: QuestionAnswered, found: FindResult | None = None, store_note: str | None = None) -> str:
+def _question_reply(
+    result: QuestionAnswered, found: Sequence[FindResult] | None = None, store_note: str | None = None
+) -> str:
     """Answer a question with what we know: the list, last time's price, and the group's store if connected."""
-    store_text = formatting.found(found) if found is not None else (store_note or NO_STORE_YET)
+    if found:
+        store_text = formatting.found(found[0]) if len(found) == 1 else formatting.compared(found)
+        if store_note:
+            store_text += f"\n{store_note}"
+    else:
+        store_text = store_note or NO_STORE_YET
     lines = []
     if result.updated and result.item:
         lines.append(f"Got it: {summary_line(result.item)}")
