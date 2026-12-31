@@ -277,3 +277,14 @@ def test_diet_only_when_asked():
                 StoreProduct("coke", "", "Coca-Cola Original Taste Coke Soda Bottle", "", "2 liter", 299, None, None, None)]
     assert best_matches(products, "coke")[0].product_id == "coke"
     assert best_matches(products, "diet coke")[0].product_id == "diet"
+
+
+from core.store import quantity  # noqa: E402
+
+
+@pytest.mark.parametrize("name, count", [
+    ("avocados (2)", 2), ("limes (12)", 12), ("milk", 1), ("eggs (dozen)", 1), ("spinach (1 bag)", 1),
+    ("avocados (0)", 1), ("chips (100)", 1), ("7up", 1), ("2% milk", 1),
+])
+def test_quantity(name, count):
+    assert quantity(name) == count

@@ -310,3 +310,13 @@ def test_skip_shows_no_hint_again(room, storage):
     _with_store(room, storage)
     room.say(f"<@{BOT_ID}> add eggs")
     assert "💡" not in room.say("skip")
+
+
+def test_whats_on_the_list_shows_the_estimate(room, storage):
+    from tests.test_bot_store import ListCatalog
+
+    _with_store(room, storage, ListCatalog())
+    room.say(f"<@{BOT_ID}> add milk")
+    room.say("skip")
+    reply = room.say(f"<@{BOT_ID}> what's on the list?")
+    assert reply.splitlines()[-1].startswith("💡 About **$2.89** more at QFC - University Village for 1 unpriced item ")

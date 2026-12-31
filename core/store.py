@@ -304,3 +304,10 @@ def best_matches(
         return (-found, flavoured, product.out_of_stock, not_on_sale, price is None, *by_price, store_order)
 
     return [product for _, product in sorted(enumerate(products), key=score)][:limit]
+
+
+def quantity(item_name: str) -> int:
+    """How many to buy, from the list's name: 'avocados (2)' -> 2. 'eggs (dozen)' or 'spinach (1 bag)' -> 1:
+    the store's product already is that amount. Capped at 99 so a typo can't make a silly estimate."""
+    match = re.search(r"\((\d{1,2})\)\s*$", item_name)
+    return int(match.group(1)) if match and int(match.group(1)) > 0 else 1

@@ -114,3 +114,36 @@ def test_no_stores_nearby_says_which_chains_exist(storage):
 
     with pytest.raises(GroceryError, match="within 15 miles of 10001. Kroger's stores include Fred Meyer, QFC"):
         StoreService(storage, Empty()).stores_near("10001")
+
+
+class PricedCatalog(FakeCatalog):
+    """Each search finds one product named after the search, at a price set per word."""
+
+    PRICES = {"milk": 349, "avocados": 150, "eggs": 479}
+
+    def search(self, term, location_id=None, limit=10):
+        self.searches.append((term, location_id))
+        if len(term) < 3:  # like the real KrogerClient
+            from core.errors import StoreError
+            raise StoreError("Search with at least 3 letters, like `eggs`.")
+        price = self.PRICES.get(term)
+        return [product(f"Store {term}", price)] if price else []
+
+
+def test_estimate_adds_best_prices_times_quantity(storage):
+    stores = StoreService(storage, PricedCatalog())
+    estimate = stores.estimate(BALLARD, ["milk", "avocados (3)", "unobtainium", "eggs (dozen)"])
+    assert estimate.cents == 349 + 3 * 150 + 479
+    assert [name for name, _ in estimate.found] == ["milk", "avocados (3)", "eggs (dozen)"]
+    assert estimate.not_found == ("unobtainium",)
+
+
+def test_estimate_skips_bad_names_and_caps_the_searches(storage):
+    from services.store import MAX_ESTIMATE_ITEMS
+
+    catalog = PricedCatalog()
+    stores = StoreService(storage, catalog)
+    names = ["2%"] + ["milk"] * 20  # "2%" is too short to search: not found, no crash
+    estimate = stores.estimate(BALLARD, names)
+    assert len(catalog.searches) == MAX_ESTIMATE_ITEMS  # only the first 15 are looked up
+    assert estimate.not_found[0] == "2%" and len(estimate.not_found) == 1 + len(names) - MAX_ESTIMATE_ITEMS

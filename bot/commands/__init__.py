@@ -17,7 +17,7 @@ def register_commands(
     """Add every slash command to the bot's command tree."""
     general.register(tree)
     members.register(tree, service, test_commands=settings.enable_test_commands)
-    shopping.register(tree, service)
+    shopping.register(tree, service, stores)
     paying.register(tree, service)
     balances.register(tree, service)
     reminders.register(tree, service)

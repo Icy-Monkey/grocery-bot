@@ -52,7 +52,8 @@ from ai.ollama import OllamaReader
 from core.errors import GroceryError
 from services.grocery import GroceryService, PaybackResult
 from core.store import chain_word
-from services.store import FindResult, StoreService
+from bot.commands.shopping import list_estimate
+from services.store import Estimate, FindResult, StoreService
 
 log = logging.getLogger(__name__)
 
@@ -93,7 +94,8 @@ async def answer(
         result = chat.handle(group_id, message.author.id, message.author.display_name, words, reading)
         found, store_note = await _look_up(result, stores, group_id, words)
         hints = await _price_hints(result, stores, group_id, cheapest=bool(_WANTS_CHEAPEST.search(words)))
-        text = reply_text(result, f"@{me.display_name}", found=found, store_note=store_note, hints=hints)
+        estimate = await list_estimate(stores, group_id, result.shopping) if isinstance(result, ListShown) else None
+        text = reply_text(result, f"@{me.display_name}", found=found, store_note=store_note, hints=hints, estimate=estimate)
     except Exception:
         log.exception("Chat message failed")
         text = SORRY
@@ -269,15 +271,22 @@ def reply_text(
     found: Sequence[FindResult] | None = None,
     store_note: str | None = None,
     hints: Sequence[FindResult] = (),
+    estimate: Estimate | None = None,
 ) -> str:
     """Turn a chat result into the bot's reply. `found` is what the group's store has, for questions;
     `hints` are store prices for items that don't have one yet."""
-    text = _reply_text(result, me, found, store_note)
+    text = _reply_text(result, me, found, store_note, estimate)
     extra = formatting.price_hints(hints)
     return f"{text}\n{extra}" if extra else text
 
 
-def _reply_text(result: ChatResult, me: str, found: Sequence[FindResult] | None, store_note: str | None) -> str:
+def _reply_text(
+    result: ChatResult,
+    me: str,
+    found: Sequence[FindResult] | None,
+    store_note: str | None,
+    estimate: Estimate | None = None,
+) -> str:
     if isinstance(result, ItemsAdded):
         return _added(result, me)
     if isinstance(result, ItemUpdated):
@@ -296,7 +305,7 @@ def _reply_text(result: ChatResult, me: str, found: Sequence[FindResult] | None,
         )
         return f"Removed {removed} from the list."
     if isinstance(result, ListShown):
-        return formatting.shopping_list(result.shopping)
+        return formatting.shopping_list(result.shopping, estimate)
     if isinstance(result, BalancesShown):
         return formatting.balances(result.report, result.viewer)
     if isinstance(result, ConfirmPayment):

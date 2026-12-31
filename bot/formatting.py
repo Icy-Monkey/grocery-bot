@@ -24,7 +24,7 @@ from services.grocery import (
     ShoppingList,
     TripReport,
 )
-from services.store import FindResult
+from services.store import Estimate, FindResult
 
 MAX_MESSAGE_LENGTH = 2000  # Discord's limit for one message
 
@@ -139,7 +139,7 @@ def _already_listed(new_items: Sequence[Item], shopping: ShoppingList) -> str:
     )
 
 
-def shopping_list(shopping: ShoppingList) -> str:
+def shopping_list(shopping: ShoppingList, estimate: Estimate | None = None) -> str:
     if not shopping.items:
         return "The list is empty. Add something with `/add milk`."
     count = len(shopping.items)
@@ -150,7 +150,21 @@ def shopping_list(shopping: ShoppingList) -> str:
     if missing:
         footer += f" · {missing} item{'s' if missing != 1 else ''} still need{'s' if missing == 1 else ''} a price (`/price`)"
     lines.append(footer)
+    if estimate is not None and estimate.found:
+        lines.append(estimate_line(estimate))
     return "\n".join(lines)
+
+
+def estimate_line(estimate: Estimate) -> str:
+    """'💡 About $14.27 more at QFC - University Village for 4 unpriced items (store prices, best matches).'"""
+    count = len(estimate.found)
+    text = (f"💡 About **{format_cents(estimate.cents)}** more at {escape_markdown(estimate.store.short_name)} "
+            f"for {count} unpriced item{'s' if count != 1 else ''} (store prices, best matches; `/find` to check)")
+    if estimate.not_found:
+        missing = ", ".join(escape_markdown(name) for name in estimate.not_found[:5])
+        more = f" and {len(estimate.not_found) - 5} more" if len(estimate.not_found) > 5 else ""
+        text += f". Not found: {missing}{more}"
+    return text + "."
 
 
 def _person(report_people: Mapping[int, Person], person_id: int) -> str:
