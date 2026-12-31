@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from core.errors import GroceryError
-from core.store import StoreLocation, StoreProduct, best_matches, chain_word
+from core.store import MAX_SEARCH_LENGTH, StoreLocation, StoreProduct, best_matches, chain_word, search_for, zip_code
 from storage.store import Storage
 
 NOT_SET_UP = (
@@ -49,9 +49,7 @@ class StoreService:
 
     def stores_near(self, zip_code: str, chain: str | None = None) -> list[StoreLocation]:
         """Stores near a zip code, optionally only one chain ('fred meyer', 'QFC')."""
-        zip_code = zip_code.strip()
-        if not (zip_code.isdigit() and len(zip_code) == 5):
-            raise GroceryError("Give a 5-digit zip code, like 98105.")
+        zip_code = _zip(zip_code)
         word = None
         if chain:
             word = chain_word(chain)
@@ -59,7 +57,10 @@ class StoreService:
                 raise GroceryError(f"I only know Kroger's stores (like Fred Meyer and QFC), not {chain}.")
         stores = self._require_catalog().find_stores(zip_code, word)
         if not stores:
-            raise GroceryError(f"I couldn't find {chain or 'a Kroger store'} near {zip_code}.")
+            raise GroceryError(
+                f"I couldn't find {chain.strip() if chain else 'a Kroger store'} within 15 miles of {zip_code}. "
+                "Kroger's stores include Fred Meyer, QFC, Ralphs, King Soopers, Smith's and Fry's."
+            )
         return stores
 
     def choose_store(self, group_id: int, store: StoreLocation) -> StoreLocation:
@@ -83,8 +84,12 @@ class StoreService:
     def find_at(self, store: StoreLocation, query: str, limit: int = 3) -> FindResult:
         """Like find, for a store you already have. Never touches the database, so the bot
         can run it on a helper thread while it waits for the store (SQLite stays on one thread)."""
-        products = self._require_catalog().search(_search_words(query), store.location_id, limit=10)
-        return FindResult(store, query, best_matches(products, query, limit))
+        query = " ".join(query.split())
+        if len(query) > MAX_SEARCH_LENGTH:
+            raise GroceryError(f"That's a long name. Try a shorter one (under {MAX_SEARCH_LENGTH} letters), like `oat milk`.")
+        search = search_for(query)
+        products = self._require_catalog().search(search.term, store.location_id, limit=10)
+        return FindResult(store, query, best_matches(products, search.term, limit, cheapest=search.cheapest))
 
     def _require_catalog(self) -> StoreCatalog:
         if self._catalog is None:
@@ -92,6 +97,8 @@ class StoreService:
         return self._catalog
 
 
-def _search_words(item: str) -> str:
-    """What to search for: 'eggs (dozen)' -> 'eggs'."""
-    return item.split("(")[0].strip() or item
+def _zip(text: str) -> str:
+    found = zip_code(text)
+    if found is None:
+        raise GroceryError("Give a 5-digit zip code, like 98105.")
+    return found

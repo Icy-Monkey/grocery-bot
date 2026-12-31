@@ -126,9 +126,54 @@ def _plain(text: str) -> str:
     return " ".join(re.sub(r"[®™©]", "", text).split())
 
 
+_CHAINS_SQUASHED = {name.replace(" ", "").replace("'", ""): word for name, word in CHAINS.items()}
+
+
 def chain_word(text: str) -> str | None:
-    """'fred meyer' -> 'FRED', 'QFC' -> 'QFC'; None if it isn't a store we know."""
-    return CHAINS.get(" ".join(text.lower().split()))
+    """'fred meyer' (or 'FredMeyer') -> 'FRED', 'QFC' -> 'QFC'; None if it isn't a store we know."""
+    return _CHAINS_SQUASHED.get(re.sub(r"[\s']", "", text.lower()))
+
+
+ZIP_CODE = re.compile(r"^(\d{5})(?:-\d{4})?$")
+
+
+def zip_code(text: str) -> str | None:
+    """'98105' or '98105-1234' -> '98105'; None if it isn't a US zip code."""
+    match = ZIP_CODE.match(text.strip())
+    return match.group(1) if match else None
+
+
+MAX_SEARCH_LENGTH = 80  # longer than any real product name; keeps replies short
+
+# Words that say how much or which one, not what: "a dozen eggs", "some bread", "2 lbs ground beef".
+_FILLER = re.compile(
+    r"^(?:(?:a|an|the|some|any|few|couple|of|dozen|half|pack|packs|bag|bags|box|boxes|bottle|bottles|can|cans|"
+    r"jar|jars|carton|cartons|loaf|loaves|bunch|\d+(?:\.\d+)?(?![\d.]*%)|\d*x|lbs?|pounds?|oz|ounces?|kg|g|gallons?|gal|"
+    r"liters?|ct|count)\b\s*)+",
+    re.I,
+)
+_CHEAPEST = re.compile(r"\b(?:cheapest|cheaper|cheap|least\s+expensive|lowest\s+price|on\s+sale|budget)\b", re.I)
+
+
+@dataclass(frozen=True)
+class Search:
+    term: str  # what to ask the store for: "eggs"
+    cheapest: bool  # they asked for the cheapest one
+
+
+def search_for(item: str) -> Search:
+    """What to search for, from a list item or a question:
+    'eggs (dozen)' -> eggs; 'a dozen eggs' -> eggs; 'the cheapest milk' -> milk (cheapest first);
+    'bananas 🍌' -> bananas. Keeps the words that say what it is: 'half and half' stays."""
+    text = re.sub(r"\([^)]*\)", " ", item)  # list amounts: "milk (2 gallons)"
+    text = re.sub(r"[^\w\s%&'.-]", " ", text)  # emoji and symbols
+    cheapest = bool(_CHEAPEST.search(text))
+    text = _CHEAPEST.sub(" ", text)
+    text = " ".join(text.split())
+    trimmed = _FILLER.sub("", text).strip()
+    if len(trimmed) >= 3 and trimmed.lower() not in ("and half",):  # "half and half" is a product
+        text = trimmed
+    return Search(text, cheapest)
 
 
 # Words that make a product a different kind of thing: "1% milk" shouldn't pick chocolate milk,
@@ -137,11 +182,12 @@ _FLAVOURS = {"chocolate", "strawberry", "vanilla", "banana", "coffee", "flavored
              "deli", "lunchmeat"}
 
 
-def best_matches(products: list[StoreProduct], item: str, limit: int = 3) -> list[StoreProduct]:
+def best_matches(products: list[StoreProduct], item: str, limit: int = 3, cheapest: bool = False) -> list[StoreProduct]:
     """The products most like what's on the list: all of the item's words in the description first,
     then no flavour you didn't ask for, then in stock, then with a price, then the store's own order.
     'Lactaid 2% milk' prefers Lactaid. Not "cheapest first": that picks 16 oz bottles of milk and
-    90-second rice pouches, while the store's order puts the usual product first (checked on real searches)."""
+    90-second rice pouches, while the store's order puts the usual product first (checked on real searches).
+    With cheapest=True (they asked for "the cheapest milk"), the lowest price wins among good matches."""
     words = [word for word in re.findall(r"[\w%']+", re.sub(r"\([^)]*\)", " ", item.lower())) if len(word) > 1]
 
     def score(numbered: tuple[int, StoreProduct]) -> tuple:
@@ -149,6 +195,8 @@ def best_matches(products: list[StoreProduct], item: str, limit: int = 3) -> lis
         text = f"{product.brand} {product.description}".lower()
         found = sum(1 for word in words if word in text)
         flavoured = any(flavour in text and flavour not in words for flavour in _FLAVOURS)
-        return (-found, flavoured, product.out_of_stock, product.best_price_cents is None, store_order)
+        price = product.best_price_cents
+        by_price = (price or 0) if cheapest else 0
+        return (-found, flavoured, product.out_of_stock, price is None, by_price, store_order)
 
     return [product for _, product in sorted(enumerate(products), key=score)][:limit]

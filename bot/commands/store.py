@@ -8,6 +8,7 @@ from discord import app_commands
 from bot import formatting
 from bot.commands.common import group_id, send
 from core.errors import GroceryError
+from core.store import zip_code
 from services.grocery import GroceryService
 from services.store import NOT_SET_UP, StoreService
 
@@ -42,7 +43,7 @@ def register(tree: app_commands.CommandTree, service: GroceryService, stores: St
         if number > len(nearby):
             raise GroceryError(f"There are only {len(nearby)} stores in the list. Pick a number from 1 to {len(nearby)}.")
         chosen = catalog.choose_store(group, nearby[number - 1])
-        await send(interaction, formatting.store_chosen(chosen, nearby, zip.strip()))
+        await send(interaction, formatting.store_chosen(chosen, nearby, zip_code(zip) or zip.strip()))
 
     @tree.command(name="find", description="Price, sale, aisle and stock for an item at your store")
     @app_commands.guild_only()

@@ -139,3 +139,56 @@ def test_deli_slices_are_not_chicken_breast():
     products = [StoreProduct("1", "", "Oscar Mayer Deli Fresh Rotisserie Seasoned Chicken Breast", "Oscar Mayer", "9 oz", 399, None, None, None),
                 StoreProduct("2", "", "Simple Truth Natural Boneless Skinless Chicken Breasts", "Simple Truth", "1 lb", 549, None, None, None)]
     assert best_matches(products, "chicken breast")[0].product_id == "2"
+
+
+from core.store import Search, search_for, zip_code  # noqa: E402
+
+
+@pytest.mark.parametrize("typed, term, cheapest", [
+    ("eggs", "eggs", False),
+    ("eggs (dozen)", "eggs", False),
+    ("a dozen eggs", "eggs", False),
+    ("some bread", "bread", False),
+    ("2 lbs ground beef", "ground beef", False),
+    ("a gallon of milk", "milk", False),
+    ("3x red bull", "red bull", False),
+    ("bag of chips", "chips", False),
+    ("bananas 🍌", "bananas", False),
+    ("the cheapest milk", "milk", True),
+    ("cheap eggs", "eggs", True),
+    ("oat milk on sale", "oat milk", True),
+    ("half and half", "half and half", False),  # a product, not an amount
+    ("ben & jerry's", "ben & jerry's", False),
+    ("2% milk", "2% milk", False),
+    ("1% milk", "1% milk", False),
+    ("1.5% milk", "1.5% milk", False),
+    ("2 gallons 2% milk", "2% milk", False),
+    ("jalapeño", "jalapeño", False),
+    ("canned tomatoes", "canned tomatoes", False),  # "can" only as a whole word
+    ("a1 sauce", "a1 sauce", False),
+    ("dozen", "dozen", False),  # nothing left after trimming: keep what they typed
+])
+def test_search_for(typed, term, cheapest):
+    assert search_for(typed) == Search(term, cheapest)
+
+
+@pytest.mark.parametrize("typed, expected", [
+    ("98105", "98105"), (" 98105 ", "98105"), ("98105-1234", "98105"),
+    ("9810", None), ("981055", None), ("abcde", None), ("98105-12", None), ("", None),
+])
+def test_zip_code(typed, expected):
+    assert zip_code(typed) == expected
+
+
+@pytest.mark.parametrize("typed", ["fred meyer", "Fred Meyer", "FredMeyer", "fredmeyer", "fred meyers", "Freddy's", "freddys"])
+def test_fred_meyer_any_way_you_write_it(typed):
+    assert chain_word(typed) == "FRED"
+
+
+def test_cheapest_picks_the_lowest_price_among_good_matches():
+    products = [StoreProduct("1", "", "Simple Truth Organic 2% Milk", "", "1/2 gal", 499, None, None, None),
+                StoreProduct("2", "", "QFC 2% Milk", "", "1/2 gal", 289, None, None, None),
+                StoreProduct("3", "", "Kroger Chocolate Milk", "", "1/2 gal", 199, None, None, None),  # a flavour: no
+                StoreProduct("4", "", "Darigold 2% Milk", "", "1/2 gal", 399, 249, None, None)]  # on sale: cheapest
+    assert [p.product_id for p in best_matches(products, "milk", cheapest=True)] == ["4", "2", "1"]
+    assert best_matches(products, "milk")[0].product_id == "1"  # without "cheapest": the store's order

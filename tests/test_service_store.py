@@ -82,3 +82,35 @@ def test_without_an_app_key_it_says_how_to_set_it_up(storage, group):
     assert not stores.connected
     with pytest.raises(GroceryError, match="KROGER_CLIENT_ID"):
         stores.stores_near("98105")
+
+
+def test_zip_plus_four_and_squashed_chain(stores):
+    assert stores.stores_near("98105-1234", "QFC") == [U_VILLAGE]
+    assert stores.stores_near("98105", "fredmeyer") == [BALLARD]
+
+
+def test_find_searches_the_trimmed_words(stores, group):
+    stores.choose_store(group, BALLARD)
+    stores.find(group, "a dozen eggs 🥚")
+    assert stores._catalog.searches[-1] == ("eggs", "70100023")
+
+
+def test_find_the_cheapest(stores, group):
+    stores.choose_store(group, BALLARD)
+    result = stores.find(group, "cheapest milk")
+    assert result.products[0].brand == "Kroger" and result.query == "cheapest milk"
+
+
+def test_very_long_names_are_refused(stores, group):
+    stores.choose_store(group, BALLARD)
+    with pytest.raises(GroceryError, match="long name"):
+        stores.find(group, "milk" * 30)
+
+
+def test_no_stores_nearby_says_which_chains_exist(storage):
+    class Empty(FakeCatalog):
+        def find_stores(self, zip_code, chain=None, limit=5):
+            return []
+
+    with pytest.raises(GroceryError, match="within 15 miles of 10001. Kroger's stores include Fred Meyer, QFC"):
+        StoreService(storage, Empty()).stores_near("10001")
