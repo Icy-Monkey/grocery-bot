@@ -88,3 +88,13 @@ def test_chat_ai_settings(tmp_path):
     env_file.write_text("DISCORD_TOKEN=abc\nCHAT_AI_MODEL=\nCHAT_AI_URL=http://otherbox:11434\n")
     settings = load_settings(env_file)
     assert (settings.chat_ai_model, settings.chat_ai_url) == ("", "http://otherbox:11434")
+
+
+def test_kroger_settings(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("DISCORD_TOKEN=abc\n")
+    settings = load_settings(env_file)
+    assert (settings.kroger_client_id, settings.kroger_client_secret) == ("", "")  # off by default
+    env_file.write_text("DISCORD_TOKEN=abc\nKROGER_CLIENT_ID=app-123\nKROGER_CLIENT_SECRET=shh\n")
+    settings = load_settings(env_file)
+    assert (settings.kroger_client_id, settings.kroger_client_secret) == ("app-123", "shh")

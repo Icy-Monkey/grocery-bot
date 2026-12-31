@@ -1,0 +1,86 @@
+"""Use cases for the group's grocery store: pick one near you, and find products there.
+
+The store itself (Kroger's API) is plugged in from outside as a StoreCatalog,
+so this file never talks to the internet and tests can use a fake catalog.
+"""
+
+from dataclasses import dataclass
+from typing import Protocol
+
+from core.errors import GroceryError
+from core.store import StoreLocation, StoreProduct, best_matches, chain_word
+from storage.store import Storage
+
+NOT_SET_UP = (
+    "The store connection isn't set up yet. Whoever runs the bot can add a free Kroger app key "
+    "(KROGER_CLIENT_ID and KROGER_CLIENT_SECRET in .env; see the README)."
+)
+NO_STORE = "Pick your store first, like `/store zip:98105 chain:QFC` or `@Grocery Bot use the fred meyer near 98107`."
+
+
+class StoreCatalog(Protocol):
+    """What the service needs from a store API (stores/kroger.py's KrogerClient has these)."""
+
+    def find_stores(self, zip_code: str, chain: str | None = None, limit: int = 5) -> list[StoreLocation]: ...
+
+    def search(self, term: str, location_id: str | None = None, limit: int = 10) -> list[StoreProduct]: ...
+
+
+@dataclass(frozen=True)
+class FindResult:
+    store: StoreLocation
+    query: str
+    products: list[StoreProduct]  # best matches first
+
+
+class StoreService:
+    def __init__(self, storage: Storage, catalog: StoreCatalog | None) -> None:
+        self._storage = storage
+        self._catalog = catalog
+
+    @property
+    def connected(self) -> bool:
+        """True if a store API is set up (an app key is in .env)."""
+        return self._catalog is not None
+
+    def stores_near(self, zip_code: str, chain: str | None = None) -> list[StoreLocation]:
+        """Stores near a zip code, optionally only one chain ('fred meyer', 'QFC')."""
+        zip_code = zip_code.strip()
+        if not (zip_code.isdigit() and len(zip_code) == 5):
+            raise GroceryError("Give a 5-digit zip code, like 98105.")
+        word = None
+        if chain:
+            word = chain_word(chain)
+            if word is None:
+                raise GroceryError(f"I only know Kroger's stores (like Fred Meyer and QFC), not {chain}.")
+        stores = self._require_catalog().find_stores(zip_code, word)
+        if not stores:
+            raise GroceryError(f"I couldn't find {chain or 'a Kroger store'} near {zip_code}.")
+        return stores
+
+    def choose_store(self, group_id: int, store: StoreLocation) -> StoreLocation:
+        self._storage.set_store(group_id, store)
+        return store
+
+    def store_for(self, group_id: int) -> StoreLocation | None:
+        return self._storage.get_store(group_id)
+
+    def find(self, group_id: int, query: str, limit: int = 3) -> FindResult:
+        """The best matches for an item at the group's store, with price, sale, aisle and stock."""
+        catalog = self._require_catalog()
+        store = self._storage.get_store(group_id)
+        if store is None:
+            raise GroceryError(NO_STORE)
+        search = _search_words(query)
+        products = catalog.search(search, store.location_id, limit=10)
+        return FindResult(store, query, best_matches(products, query, limit))
+
+    def _require_catalog(self) -> StoreCatalog:
+        if self._catalog is None:
+            raise GroceryError(NOT_SET_UP)
+        return self._catalog
+
+
+def _search_words(item: str) -> str:
+    """What to search for: 'eggs (dozen)' -> 'eggs'."""
+    return item.split("(")[0].strip() or item

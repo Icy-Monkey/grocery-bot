@@ -19,6 +19,8 @@ class Settings:
     backup_keep: int = 10  # 0 turns backups off
     chat_ai_model: str = ""  # an Ollama model for reading chat messages; "" = word patterns only
     chat_ai_url: str = "http://localhost:11434"
+    kroger_client_id: str = ""  # free app key from developer.kroger.com; "" = no store features
+    kroger_client_secret: str = ""
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -65,6 +67,8 @@ def load_settings(env_path: Path = Path(".env")) -> Settings:
         backup_keep=_parse_count("BACKUP_KEEP", values.get("BACKUP_KEEP", "10")),
         chat_ai_model=values.get("CHAT_AI_MODEL", "qwen2.5:3b").strip(),
         chat_ai_url=values.get("CHAT_AI_URL", "http://localhost:11434").strip(),
+        kroger_client_id=values.get("KROGER_CLIENT_ID", "").strip(),
+        kroger_client_secret=values.get("KROGER_CLIENT_SECRET", "").strip(),
     )
 
 

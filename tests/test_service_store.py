@@ -1,0 +1,84 @@
+"""Tests for services/store.py with a fake store catalog (no internet)."""
+
+import pytest
+
+from core.errors import GroceryError
+from core.store import StoreLocation, StoreProduct
+from services.store import StoreService
+
+BALLARD = StoreLocation("70100023", "FRED MEYER", "Fred Meyer - Ballard", "915 NW 45th St, Seattle, WA 98107")
+U_VILLAGE = StoreLocation("70500822", "QFC", "QFC - University Village", "2746 NE 45th St, Seattle, WA 98105")
+
+
+def product(description, price, brand="", stock="HIGH"):
+    return StoreProduct(description, "upc-" + description, description, brand, "1 gal", price, None, "Aisle 12", stock)
+
+
+class FakeCatalog:
+    def __init__(self):
+        self.searches = []
+
+    def find_stores(self, zip_code, chain=None, limit=5):
+        stores = [BALLARD, U_VILLAGE]
+        return [store for store in stores if chain is None or chain in store.chain]
+
+    def search(self, term, location_id=None, limit=10):
+        self.searches.append((term, location_id))
+        return [product("Horizon Organic Milk", 599, "Horizon"), product("Kroger 2% Milk", 349, "Kroger"),
+                product("Lactaid 2% Milk", 499, "Lactaid")]
+
+
+@pytest.fixture
+def stores(storage):
+    return StoreService(storage, FakeCatalog())
+
+
+@pytest.fixture
+def group(service):
+    return service.group_for_server(123)
+
+
+def test_find_stores_by_chain(stores):
+    assert stores.stores_near("98105", "qfc") == [U_VILLAGE]
+    assert stores.stores_near("98105", "Fred Meyer") == [BALLARD]
+
+
+@pytest.mark.parametrize("zip_code, chain, message", [
+    ("981", None, "5-digit"), ("98105", "safeway", "only know Kroger"),
+])
+def test_bad_store_requests(stores, zip_code, chain, message):
+    with pytest.raises(GroceryError, match=message):
+        stores.stores_near(zip_code, chain)
+
+
+def test_choose_and_remember_a_store(stores, group):
+    assert stores.store_for(group) is None
+    stores.choose_store(group, U_VILLAGE)
+    assert stores.store_for(group) == U_VILLAGE
+    stores.choose_store(group, BALLARD)  # change it
+    assert stores.store_for(group) == BALLARD
+
+
+def test_find_at_the_groups_store(stores, group):
+    stores.choose_store(group, BALLARD)
+    result = stores.find(group, "Lactaid 2% milk")
+    assert result.store == BALLARD and result.products[0].brand == "Lactaid"
+    assert stores._catalog.searches == [("Lactaid 2% milk", "70100023")]
+
+
+def test_find_searches_without_the_amount(stores, group):
+    stores.choose_store(group, BALLARD)
+    stores.find(group, "milk (2 gallons)")
+    assert stores._catalog.searches[-1] == ("milk", "70100023")
+
+
+def test_find_needs_a_store(stores, group):
+    with pytest.raises(GroceryError, match="Pick your store first"):
+        stores.find(group, "milk")
+
+
+def test_without_an_app_key_it_says_how_to_set_it_up(storage, group):
+    stores = StoreService(storage, None)
+    assert not stores.connected
+    with pytest.raises(GroceryError, match="KROGER_CLIENT_ID"):
+        stores.stores_near("98105")
