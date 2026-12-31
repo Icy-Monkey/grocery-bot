@@ -87,8 +87,33 @@ Then try `/find eggs`, or ask things like:
 Adding an item without a price shows what your store charges (say **store
 price** to use it), and `/list` estimates what the unpriced items will cost. The free
 plan allows thousands of searches a day, and the bot reuses a search for 10
-minutes. Kroger's API can't place orders, so the bot only looks things up. See
-[decision 0013](docs/decisions/0013-kroger-store-info.md).
+minutes. See [decision 0013](docs/decisions/0013-kroger-store-info.md).
+
+With a store connected, **only things your store sells go on the list**:
+`/add ps5` is refused unless Kroger has one (pick your store first).
+
+### Filling your Kroger cart (optional)
+
+`/cart` puts the whole list into **your own Kroger cart**. You check out and
+pay in the Kroger app as usual (the bot never sees bank or card details, and
+Kroger's API can't place orders). Then `/paid` tells everyone what they owe
+you, and they pay you back (Zelle, Venmo, cash...).
+
+Once, for whoever runs the bot: in your app at developer.kroger.com, turn on
+the **Cart** API and add the Redirect URI `http://localhost:8000/callback`
+(exactly that, or set `KROGER_REDIRECT_URI` in `.env` to match).
+
+Once, for each shopper:
+
+1. `/kroger link` sends you a private login link. Log in and allow Grocery Bot
+   (it may only add to your cart).
+2. Your browser ends on a page that won't load (`localhost:8000/callback?code=...`).
+   That's expected: copy the whole address and run `/kroger finish url:<paste>`.
+
+Then every trip: `/cart` → check out in the Kroger app → `/paid`. Items with no
+price get the store price, so `/paid` can split right away; fix anything that
+rang up differently with `/price` first. `/kroger unlink` makes the bot forget
+your login. See [decision 0014](docs/decisions/0014-kroger-cart.md).
 
 ## Commands
 
@@ -114,6 +139,8 @@ minutes. Kroger's API can't place orders, so the bot only looks things up. See
 | `/reminders on <day> <hour> [timezone]` | Post a weekly check-in in this channel: the list and who owes whom. `/reminders off` stops it, `/reminders status` shows it |
 | `/store [zip] [chain] [number]` | Pick your Fred Meyer or QFC: `/store zip:98105 chain:QFC` saves the nearest and lists others; `number:2` picks the second. `/store` alone shows your store |
 | `/find <item>` | Price, sale, size, aisle and stock at your store: `/find Lactaid 2% milk` (needs a Kroger app key, see above) |
+| `/cart` | Put the list in your Kroger cart (you pay in the Kroger app, then `/paid`). Unpriced items get the store price |
+| `/kroger link` / `finish` / `unlink` | Log in to your own Kroger account for `/cart`, or make the bot forget it (only you see these) |
 | `/leave` | Leave the group (once you're settled up). `/join` brings you back |
 | `/help` | Show all commands (only you see it) |
 | `/join-as <name>` | Test mode only: add a pretend roommate |
@@ -226,6 +253,7 @@ roommate pay. Set it back to `false` for real use and the command disappears.
 | `BACKUP_KEEP` | How many backups to keep (`0` turns them off) | `10` |
 | `KROGER_CLIENT_ID` | Kroger app's client ID, turns on `/store` and `/find` | empty (off) |
 | `KROGER_CLIENT_SECRET` | Kroger app's client secret (secret!) | empty |
+| `KROGER_REDIRECT_URI` | Where Kroger's login sends shoppers for `/cart`; must match your Kroger app | `http://localhost:8000/callback` |
 
 ## How it's built
 

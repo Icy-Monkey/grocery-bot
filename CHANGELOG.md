@@ -2,6 +2,23 @@
 
 All notable changes to this project, newest first.
 
+## [v1.7] Fill your Kroger cart (unreleased)
+
+- **Only real store items:** with a store connected, `/add`, renames and chat
+  adds are refused for things the group's store doesn't sell (`ps5`), with a
+  hint to check the spelling or `/find` it.
+- `/kroger link` → log in to your own Kroger account → `/kroger finish url:`
+  with the address Kroger ends on. `/kroger unlink` forgets it.
+- `/cart` fills the cart of whoever runs it: each item's best real match at
+  the group's store, with amounts like `avocados (3)`. It lists what the store
+  didn't have and gives unpriced items the store price. The shopper pays in
+  the Kroger app, then `/paid` splits it as before.
+- Safety: the login only allows adding to a cart (`cart.basic:write`); links
+  are one-time, tied to one person and expire after 15 minutes; refresh tokens
+  live only in the (git-ignored) database and are hidden from logs; a login
+  Kroger has ended is forgotten. If Kroger is down, nothing is half done.
+- Migration 006 (`kroger_logins`); `KROGER_REDIRECT_URI` setting.
+
 ## [v1.6] Real store info from Fred Meyer and QFC (Kroger)
 
 - `/store zip:98105 chain:QFC` picks the group's store (nearest first, others
