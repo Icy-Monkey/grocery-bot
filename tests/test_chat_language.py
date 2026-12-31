@@ -222,7 +222,7 @@ def test_yes_or_no(text, answer):
 
 @pytest.mark.parametrize("text, details", [
     ("Lactaid 2%, 4.99, everyone", Details(kind="Lactaid 2%", price_cents=499, split_text="everyone")),
-    ("lactaid 2 percent, $4.99, split evenly", Details(kind="lactaid 2 percent", price_cents=499, split_text="everyone")),
+    ("lactaid 2 percent, $4.99, split evenly", Details(kind="lactaid 2%", price_cents=499, split_text="everyone")),
     ("organic", Details(kind="organic")),
     ("4.99", Details(price_cents=499)),
     ("$5", Details(price_cents=500)),
@@ -239,12 +239,39 @@ def test_yes_or_no(text, answer):
     ("doesn't matter", Details(skip=True)),
     ("yes", Details(skip=True)),
     ("no", Details(skip=True)),
-    ("hmm what", Details()),  # not a brand: the bot asks again
-    ("is the organic one better?", Details()),
-    ("wait which milk", Details()),
+    ("hmm what", Details(question="what")),  # not a brand
+    ("is the organic one better?", Details(question="is the organic one better")),
+    ("wait which milk", Details(question="which milk")),
+    # From trying it in Discord (2026-12-30):
+    ("it will be for me, and do they have one percent?", Details(kind="1%", split_text="me", question="do they have 1%")),
+    ("2 percent, just me", Details(kind="2%", split_text="me")),
+    ("folgers i guess, around 9 bucks, split it between me and sam", Details(kind="folgers", price_cents=900, split_text="me, sam")),
+    ("idk, whatever's cheapest", Details(skip=True)),
+    ("greek, and it's for everyone", Details(kind="greek", split_text="everyone")),
+    ("4.99 per gallon", Details(price_cents=499)),
+    ("$12.99/lb", Details(price_cents=1299)),
+    ("five dollars", Details(price_cents=500)),
+    ("a dollar fifty", Details(price_cents=150)),
+    ("two fifty", Details(price_cents=250)),
+    ("ok just 4.99", Details(price_cents=499)),
+    ("how much is it usually?", Details(question="how much is it usually")),
+    ("split with the guy downstairs", Details()),  # not a person's name
+    ("for me and Sam", Details(split_text="me, Sam")),
 ])
 def test_answers_to_the_bots_questions(text, details):
     assert read_details(text) == details
+
+
+@pytest.mark.parametrize("text, cleaned", [
+    ("add soda for five dollars", "add soda for $5.00"),
+    ("it was twelve bucks", "it was $12.00"),
+    ("3 dollars and 50 cents", "$3.50"),
+    ("one percent milk", "1% milk"),
+    ("add milk 2 percent", "add milk 2%"),
+    ("that one", "that one"),  # not a number here
+])
+def test_number_words_become_digits(text, cleaned):
+    assert clean_message(text) == cleaned
 
 
 def test_brand_words_join_the_name():
