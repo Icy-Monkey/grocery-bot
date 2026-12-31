@@ -1,5 +1,6 @@
 """The Discord client: connects to Discord, registers commands, handles errors."""
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 
@@ -7,11 +8,15 @@ import discord
 from discord import app_commands
 from discord.ext import tasks
 
+from ai.ollama import OllamaReader
+from bot import chat
 from bot.commands import register_commands
 from bot.commands.common import send
+from bot.parsing import parse_split
 from bot.reminder_loop import CHECK_EVERY_MINUTES, post_due_reminders
 from config import Settings
 from core.errors import GroceryError
+from services.chat import ChatService
 from services.grocery import GroceryService
 
 log = logging.getLogger(__name__)
@@ -51,12 +56,26 @@ class GroceryBot(discord.Client):
         )
         self.tree = GroceryCommandTree(self)
         self.service = service
+        self.chat = ChatService(service, parse_split)
+        # A free AI model on this computer that helps read @mentions; None = word patterns only.
+        self.reader = OllamaReader(settings.chat_ai_model, settings.chat_ai_url) if settings.chat_ai_model else None
         register_commands(self.tree, service, settings)
+
+    async def on_message(self, message: discord.Message) -> None:
+        """Runs for every message the bot can see; it answers the ones that @mention it."""
+        if self.user is not None and chat.is_for_me(message, self.user):
+            await chat.answer(message, self.user, self.chat, self.service, self.reader)
 
     async def setup_hook(self) -> None:
         """Runs once after logging in: send our command list to Discord, start the reminder clock."""
         await self.tree.sync()
         self.reminder_clock.start()
+        if self.reader is not None:
+            problem = await asyncio.to_thread(self.reader.check)
+            if problem:
+                log.warning("Chat AI is off: %s. @mentions use word patterns only.", problem)
+            else:
+                log.info("Chat AI is on: %s via Ollama helps read @mentions.", self.reader.model)
 
     @tasks.loop(minutes=CHECK_EVERY_MINUTES)
     async def reminder_clock(self) -> None:

@@ -1,0 +1,252 @@
+"""Tests for core/chat.py: reading everyday messages to the bot.
+
+Each row is something a roommate might really type, and what it should mean.
+To teach the bot a new phrase: add a row here first, watch it fail, then
+change the patterns in core/chat.py until it passes.
+"""
+
+import pytest
+
+from core.chat import (
+    AddItems,
+    ChangeSplit,
+    Details,
+    Greeting,
+    Help,
+    Join,
+    NotUnderstood,
+    RecordPayment,
+    RemoveItems,
+    SetPrice,
+    ShowBalances,
+    ShowList,
+    Thanks,
+    clean_message,
+    name_with_kind,
+    read_details,
+    understand,
+    yes_or_no,
+)
+from core.errors import GroceryError
+
+
+@pytest.mark.parametrize("text, cleaned", [
+    ("hey can u pls add milk thanks!", "add milk"),
+    ("Could you please add eggs?", "add eggs"),
+    ("yo bot, show the list", "show the list"),
+    ("i want you to add bread please", "add bread"),
+    ("  add   milk  ", "add milk"),
+])
+def test_politeness_and_filler_are_ignored(text, cleaned):
+    assert clean_message(text) == cleaned
+
+
+@pytest.mark.parametrize("text, names", [
+    ("add milk", ("milk",)),
+    ("can u add milk into the cart", ("milk",)),
+    ("put eggs on the list", ("eggs",)),
+    ("add milk, eggs and bread", ("milk", "eggs", "bread")),
+    ("add milk and eggs", ("milk", "eggs")),
+    ("add mac and cheese", ("mac and cheese",)),
+    ("add milk, half and half and salt and pepper", ("milk", "half and half", "salt and pepper")),
+    ("we need milk", ("milk",)),
+    ("we're out of paper towels", ("paper towels",)),
+    ("we are out of eggs", ("eggs",)),
+    ("out of coffee", ("coffee",)),
+    ("running low on dish soap", ("dish soap",)),
+    ("i need some bananas", ("bananas",)),
+    ("grab some more apples too", ("apples",)),
+    ("pick up 2 gallons of milk", ("2 gallons of milk",)),
+    ("add Lactaid 2% milk", ("Lactaid 2% milk",)),
+    ("buy chips + salsa", ("chips", "salsa")),
+])
+def test_adding_items(text, names):
+    intent = understand(text)
+    assert isinstance(intent, AddItems)
+    assert intent.names == names
+
+
+@pytest.mark.parametrize("text, price", [
+    ("add milk for $4.99", 499),
+    ("add milk for 4.99", 499),
+    ("add milk $4.99", 499),
+    ("add milk 4.99", 499),
+    ("add milk, it's $5", 500),
+    ("add milk for 5 dollars", 500),
+    ("add milk 5 bucks", 500),
+    ("add 2% milk", None),  # a size, not a price
+    ("add 12 oz coffee", None),
+    ("add milk 1.5 gal", None),
+    ("add 2 gallons of milk", None),
+])
+def test_adding_with_a_price(text, price):
+    intent = understand(text)
+    assert isinstance(intent, AddItems)
+    assert intent.price_cents == price
+
+
+def test_a_size_stays_in_the_name():
+    assert understand("add 2% milk for $3.49").names == ("2% milk",)
+    assert understand("add 12 oz coffee").names == ("12 oz coffee",)
+
+
+@pytest.mark.parametrize("text, split", [
+    ("add milk", None),
+    ("add milk split evenly", "everyone"),
+    ("add milk and split it evenly", "everyone"),
+    ("add milk for everyone", "everyone"),
+    ("add milk for the house", "everyone"),
+    ("add milk split between all of us", "everyone"),
+    ("add milk just for me", "me"),
+    ("add milk, it's just for me", "me"),
+    ("can you add milk for me", None),  # just polite
+    ("add milk for me only", "me"),
+    ("add milk split with Sam", "me, Sam"),
+    ("add milk split between me and Sam", "me, Sam"),
+    ("add milk split between Sam and Alex", "Sam, Alex"),
+    ("add milk split with <@123>", "me, <@123>"),
+    ("add milk for me and Sam", "me, Sam"),
+])
+def test_adding_with_a_split(text, split):
+    intent = understand(text)
+    assert isinstance(intent, AddItems)
+    assert intent.names == ("milk",)
+    assert intent.split_text == split
+
+
+def test_everything_at_once():
+    assert understand("hey can you add 2 gallons of milk to the list for $7.50 split with Sam please") == AddItems(
+        ("2 gallons of milk",), 750, "me, Sam"
+    )
+
+
+def test_a_price_of_zero_is_refused_kindly():
+    with pytest.raises(GroceryError, match="more than"):
+        understand("add milk for $0")
+
+
+@pytest.mark.parametrize("text, names", [
+    ("remove milk", ("milk",)),
+    ("take milk off the list", ("milk",)),
+    ("delete the eggs from the cart", ("eggs",)),
+    ("remove milk and eggs", ("milk", "eggs")),
+    ("we don't need bread anymore", ("bread",)),
+    ("i dont need the chips", ("chips",)),
+    ("nvm the milk", ("milk",)),
+    ("cross off apples", ("apples",)),
+    ("get rid of the soda", ("soda",)),
+])
+def test_removing_items(text, names):
+    assert understand(text) == RemoveItems(names)
+
+
+@pytest.mark.parametrize("text, intent", [
+    ("milk is $4.99", SetPrice("milk", 499)),
+    ("milk was 4.99", SetPrice("milk", 499)),
+    ("the eggs cost 3.50", SetPrice("eggs", 350)),
+    ("set milk to 4.99", SetPrice("milk", 499)),
+    ("set the price of milk to $5", SetPrice("milk", 500)),
+    ("milk price is 4", SetPrice("milk", 400)),
+    ("milk is the same as last time", SetPrice("milk", None)),
+    ("milk for 4.99", SetPrice("milk", 499)),
+])
+def test_setting_prices(text, intent):
+    assert understand(text) == intent
+
+
+@pytest.mark.parametrize("text, intent", [
+    ("split the milk with Sam", ChangeSplit("milk", "me, Sam")),
+    ("split milk between Sam and Alex", ChangeSplit("milk", "Sam, Alex")),
+    ("split the pizza evenly", ChangeSplit("pizza", "everyone")),
+    ("the chips are just for me", ChangeSplit("chips", "me")),
+    ("milk is just for me", ChangeSplit("milk", "me")),
+    ("the ice cream is mine", ChangeSplit("ice cream", "me")),
+])
+def test_changing_who_shares(text, intent):
+    assert understand(text) == intent
+
+
+@pytest.mark.parametrize("text, intent_type", [
+    ("list", ShowList),
+    ("show the list", ShowList),
+    ("what's on the list?", ShowList),
+    ("whats in the cart", ShowList),
+    ("what do we need", ShowList),
+    ("show me the shopping list", ShowList),
+    ("who owes what", ShowBalances),
+    ("how much do I owe", ShowBalances),
+    ("balances", ShowBalances),
+    ("what's my tab", ShowBalances),
+    ("i paid", RecordPayment),
+    ("I bought everything", RecordPayment),
+    ("i just paid for the groceries", RecordPayment),
+    ("i did the shopping", RecordPayment),
+    ("join", Join),
+    ("add me", Join),
+    ("count me in", Join),
+    ("help", Help),
+    ("what can you do?", Help),
+    ("", Greeting),
+    ("hi", Greeting),
+    ("hey", Greeting),
+    ("good morning", Greeting),
+    ("thanks!", Thanks),
+    ("thank you", Thanks),
+    ("perfect", Thanks),
+])
+def test_other_requests(text, intent_type):
+    assert isinstance(understand(text), intent_type)
+
+
+@pytest.mark.parametrize("text, guess", [
+    ("paper towels", AddItems(("paper towels",))),
+    ("ad milk", AddItems(("milk",))),
+    ("remvoe eggs", RemoveItems(("eggs",))),
+    ("shwo", ShowList()),
+    ("what is the meaning of life", None),
+    ("the weather is nice today and I like turtles", None),
+    ("I paid Sam back $5", None),  # paybacks aren't something chat does yet: never record a trip by mistake
+])
+def test_unclear_messages_get_a_guess(text, guess):
+    assert understand(text) == NotUnderstood(guess)
+
+
+@pytest.mark.parametrize("text, answer", [
+    ("yes", True), ("yep", True), ("sure", True), ("go ahead", True), ("Yes please!", True),
+    ("no", False), ("nah", False), ("cancel", False), ("never mind", False),
+    ("milk", None), ("maybe", None),
+])
+def test_yes_or_no(text, answer):
+    assert yes_or_no(text) is answer
+
+
+@pytest.mark.parametrize("text, details", [
+    ("Lactaid 2%, 4.99, everyone", Details(kind="Lactaid 2%", price_cents=499, split_text="everyone")),
+    ("lactaid 2 percent, $4.99, split evenly", Details(kind="lactaid 2 percent", price_cents=499, split_text="everyone")),
+    ("organic", Details(kind="organic")),
+    ("4.99", Details(price_cents=499)),
+    ("$5", Details(price_cents=500)),
+    ("5", Details(price_cents=500)),
+    ("just me", Details(split_text="me")),
+    ("everyone", Details(split_text="everyone")),
+    ("me and Sam", Details(split_text="me, Sam")),
+    ("split with Sam", Details(split_text="me, Sam")),
+    ("any brand, 3.50, just me", Details(price_cents=350, split_text="me")),
+    ("same as last time, everyone", Details(same_price=True, split_text="everyone")),
+    ("Horizon whole milk for $6 split with Sam and Alex", Details(kind="Horizon whole milk", price_cents=600, split_text="me, Sam, Alex")),
+    ("any", Details(skip=True)),
+    ("just add it", Details(skip=True)),
+    ("doesn't matter", Details(skip=True)),
+    ("yes", Details(skip=True)),
+    ("no", Details(skip=True)),
+    ("hmm what", Details()),  # not a brand: the bot asks again
+    ("is the organic one better?", Details()),
+    ("wait which milk", Details()),
+])
+def test_answers_to_the_bots_questions(text, details):
+    assert read_details(text) == details
+
+
+def test_brand_words_join_the_name():
+    assert name_with_kind("milk", "Lactaid 2%") == "Lactaid 2% milk"
+    assert name_with_kind("milk", "Lactaid whole milk") == "Lactaid whole milk"

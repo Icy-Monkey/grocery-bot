@@ -12,6 +12,49 @@ fairly to the cent, and tracks who owes whom.
 /settle Sam                   → ✅ Settled up: Sam paid Jackson back $1.33.
 ```
 
+## Talk to it
+
+You don't need slash commands: @mention the bot (or reply to one of its
+messages) and say what you want in your own words.
+
+```
+@Grocery Bot can u add milk into the cart
+  → Added milk #1 · no price yet · split among everyone
+    • Which brand or kind of milk would you like?
+    • How much is it?
+    • How should we split it? (everyone, just me, me and Sam...)
+Lactaid 2%, 4.99, everyone
+  → Got it! Updated: Lactaid 2% milk #1 · $4.99 · split among everyone:
+    Jackson $1.67, Sam $1.66, Alex $1.66
+```
+
+- Every reply repeats the item, its price, who shares it and each share.
+- Say it all at once to skip the questions: `add eggs for 3.50, just for me`.
+- Other things it understands: `milk is 4.99`, `the chips are for me and Sam`,
+  `take the bread off`, `what's on the list?`, `who owes what?`, `I paid`
+  (it asks you to confirm first), `count me in`, `help`.
+- If it isn't sure, it asks: "Are you asking me to add paper towels to the
+  list?" Say yes or no. If it can't tell at all, it says so and shows examples.
+- It understands with word patterns, plus (optionally) a **free AI model that
+  runs on your own computer**, for messages like "we're out of eggs" or "sam and
+  i will pay". Nothing is sent to any company and it costs nothing. Without the
+  AI it still works, just a little more literally. See decisions
+  [0011](docs/decisions/0011-chatting-with-the-bot.md) and
+  [0012](docs/decisions/0012-free-local-ai.md).
+
+### Turning on the free AI (optional)
+
+The bot uses [Ollama](https://ollama.com), a free app that runs AI models on
+your computer. Do this once on each computer that runs the bot:
+
+1. Install Ollama: download it from <https://ollama.com/download> (Mac or
+   Windows) and open it. It runs in the background.
+2. Download the model (about 2 GB): `ollama pull qwen2.5:3b`
+3. Start the bot as usual. Its log says `Chat AI is on: qwen2.5:3b via Ollama`.
+
+Any computer from the last few years with 8 GB of memory or more is enough.
+To turn the AI off, put `CHAT_AI_MODEL=` (empty) in `.env`.
+
 ## Commands
 
 | Command | What it does |
@@ -149,7 +192,8 @@ roommate pay. Set it back to `false` for real use and the command disappears.
 
 ```
 Discord → bot/ ──→ services/ ──→ core/     (rules and money math, plain Python)
-                            └──→ storage/  (SQLite and migrations)
+          │                 └──→ storage/  (SQLite and migrations)
+          └──→ ai/                         (optional local AI model, via Ollama)
 ```
 
 | Folder | Its one job |
@@ -158,6 +202,7 @@ Discord → bot/ ──→ services/ ──→ core/     (rules and money math, 
 | `services/` | One method per use case: join, add items, pay, settle… |
 | `core/` | Splitting, rounding, balances and list rules, with no Discord or SQL |
 | `storage/` | Saving and loading. `storage/migrations/` holds numbered SQL files |
+| `ai/` | Asking a local AI model what a chat message means. No Discord, no database |
 | `config.py` | Reads `.env`, the only place settings come from |
 | `tests/` | Automated tests, run with `pytest` |
 | `docs/` | The [spec](docs/specs/v1.md) and [decision notes](docs/decisions/) explaining each design choice |

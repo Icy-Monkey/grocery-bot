@@ -194,6 +194,10 @@ class Storage:
                 "UPDATE items SET price_cents = ? WHERE id = ?", (price_cents, item_id)
             )
 
+    def rename_item(self, item_id: int, name: str) -> None:
+        with self._connection:
+            self._connection.execute("UPDATE items SET name = ? WHERE id = ?", (name, item_id))
+
     def remove_item(self, item_id: int) -> None:
         """Delete an item. Its splits go with it (ON DELETE CASCADE)."""
         with self._connection:

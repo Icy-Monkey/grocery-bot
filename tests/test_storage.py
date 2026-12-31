@@ -167,6 +167,15 @@ def test_item_price_can_start_empty_and_be_set(storage, group_with_people):
     assert storage.get_item(eggs.id).price_cents == 429
 
 
+def test_an_item_can_be_renamed(storage, group_with_people):
+    group, jackson, _ = group_with_people
+    milk = storage.add_item(group, "milk", None, SplitType.ME, jackson.id, [jackson.id])
+
+    storage.rename_item(milk.id, "Lactaid 2% milk")
+
+    assert storage.get_item(milk.id).name == "Lactaid 2% milk"
+
+
 def test_remove_item_also_removes_its_splits(storage, group_with_people):
     group, jackson, sam = group_with_people
     chips = storage.add_item(group, "chips", None, SplitType.ME, jackson.id, [jackson.id])

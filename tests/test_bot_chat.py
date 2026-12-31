@@ -1,0 +1,153 @@
+"""Tests for @mentioning the bot (bot/chat.py), with fake Discord messages."""
+
+import asyncio
+from unittest.mock import AsyncMock, MagicMock
+
+import discord
+import pytest
+
+from tests.conftest import JACKSON, SAM, SERVER_ID, FakeUser, make_bot
+
+BOT_ID = 999
+
+
+class Room:
+    """A pretend server channel: say() sends a message, the result is the bot's reply (or None)."""
+
+    def __init__(self, service) -> None:
+        self.bot = make_bot(service)
+        self.me = MagicMock(id=BOT_ID, display_name="Grocery Bot")
+        self.bot._connection.user = self.me  # who the bot is logged in as
+
+    def message(self, content: str, user: FakeUser = JACKSON, mentioned: bool = True, from_bot: bool = False):
+        message = MagicMock()
+        message.content = content
+        message.author.id = user.account_id
+        message.author.display_name = user.display_name
+        message.author.bot = from_bot
+        message.guild.id = SERVER_ID
+        message.mentions = [self.me] if mentioned else []
+        message.role_mentions = []
+        message.reply = AsyncMock()
+        message.channel.send = AsyncMock()
+        return message
+
+    def say(self, content: str, user: FakeUser = JACKSON, **options) -> str | None:
+        message = self.message(content, user, **options)
+        asyncio.run(self.bot.on_message(message))
+        if not message.reply.await_count:
+            return None
+        assert message.reply.call_args.kwargs == {"mention_author": False}  # don't ping them back
+        return message.reply.call_args.args[0]
+
+
+@pytest.fixture
+def room(service):
+    room = Room(service)
+    room.say(f"<@{BOT_ID}> count me in")
+    room.say(f"<@{BOT_ID}> count me in", user=SAM)
+    return room
+
+
+def test_the_example_from_the_request(room):
+    reply = room.say(f"<@{BOT_ID}> can u add milk into the cart")
+    assert "Added **milk**" in reply and "no price yet" in reply and "split among everyone" in reply
+    assert "Which brand or kind of milk" in reply and "How much" in reply and "split" in reply
+
+    reply = room.say("Lactaid 2%, 4.99, everyone")  # a reply to the bot counts as a mention
+    assert reply.startswith("Got it! Updated: **Lactaid 2% milk**")
+    assert "$4.99" in reply and "split among everyone" in reply
+    assert "Jackson $2.50" in reply or "Jackson $2.49" in reply  # each person's share is repeated
+
+
+def test_everything_at_once_repeats_item_price_and_shares(room):
+    reply = room.say(f"<@{BOT_ID}> add eggs for 3.50 just for me")
+    assert "**eggs**" in reply and "$3.50" in reply and "Jackson only: Jackson $3.50" in reply
+    assert "?" not in reply  # nothing left to ask
+
+
+def test_unclear_message_asks_are_you_asking_me_to(room):
+    reply = room.say(f"<@{BOT_ID}> paper towels")
+    assert "Are you asking me to add **paper towels** to the list?" in reply
+    assert "Added **paper towels**" in room.say(f"<@{BOT_ID}> yes")
+
+
+def test_nonsense_says_i_dont_understand_with_examples(room):
+    reply = room.say(f"<@{BOT_ID}> what's the weather like")
+    assert reply.startswith("Sorry, I don't understand") and "@Grocery Bot add milk" in reply
+
+
+def test_paying_asks_first(room):
+    room.say(f"<@{BOT_ID}> add milk for 4.00 split evenly")
+    assert "**$4.00** total" in room.say(f"<@{BOT_ID}> I paid")
+    reply = room.say("yes")
+    assert "$4.00" in reply
+
+
+def test_list_and_balances(room):
+    room.say(f"<@{BOT_ID}> add milk for 4.00 split evenly")
+    assert "milk" in room.say(f"<@{BOT_ID}> what's on the list?")
+    assert room.say(f"<@{BOT_ID}> who owes what") is not None
+
+
+def test_role_mention_works_too(room):
+    message = room.message("<@&555> add milk", mentioned=False)
+    role = MagicMock()
+    role.is_bot_managed.return_value = True
+    message.role_mentions = [role]
+    message.guild.me.roles = [role]
+    asyncio.run(room.bot.on_message(message))
+    assert "Added **milk**" in message.reply.call_args.args[0]
+
+
+def test_ignores_messages_not_for_it_and_other_bots(room):
+    assert room.say("add milk", mentioned=False) is None
+    assert room.say(f"<@{BOT_ID}> add milk", from_bot=True) is None
+
+
+def test_strangers_are_told_how_to_join(service):
+    room = Room(service)
+    reply = room.say(f"<@{BOT_ID}> add milk", user=FakeUser(4242, "Riley"))
+    assert "join" in reply.lower()
+
+
+def test_falls_back_to_a_plain_message_if_replying_is_not_allowed(room):
+    message = room.message(f"<@{BOT_ID}> hi")
+    message.reply.side_effect = discord.HTTPException(MagicMock(status=403), "Missing Permissions")
+    asyncio.run(room.bot.on_message(message))
+    assert message.channel.send.call_args.args[0].startswith("Hi Jackson!")
+
+
+class FakeReader:
+    """Stands in for OllamaReader: always gives the same answer, and counts the questions."""
+
+    def __init__(self, answer):
+        self.answer, self.asked = answer, []
+
+    def read(self, words):
+        self.asked.append(words)
+        return self.answer
+
+
+def test_the_ai_reading_is_used_when_it_helps(room):
+    room.bot.reader = FakeReader({"action": "add", "items": ["oranges", "avocados"], "price": None, "split": None})
+    reply = room.say(f"<@{BOT_ID}> grab some oranges and a couple avocados")
+    assert "**oranges**" in reply and "**avocados**" in reply and "couple" not in reply
+    assert room.bot.reader.asked == ["grab some oranges and a couple avocados"]  # the @mention is taken out
+
+
+def test_the_ai_is_not_asked_about_simple_messages(room):
+    room.bot.reader = FakeReader(None)
+    room.say(f"<@{BOT_ID}> hi")
+    room.say(f"<@{BOT_ID}> what's on the list")
+    assert room.bot.reader.asked == []
+
+
+def test_the_ai_being_down_just_means_word_patterns(room):
+    room.bot.reader = FakeReader(None)  # what OllamaReader.read returns when Ollama isn't running
+    assert "Added **milk**" in room.say(f"<@{BOT_ID}> add milk")
+
+
+def test_unexpected_errors_get_a_friendly_reply(room, monkeypatch):
+    monkeypatch.setattr(room.bot.chat, "handle", MagicMock(side_effect=RuntimeError("boom")))
+    assert room.say(f"<@{BOT_ID}> add milk").startswith("Sorry, something went wrong")

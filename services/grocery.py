@@ -289,6 +289,33 @@ class GroceryService:
         self._storage.set_item_price(item.id, last)
         return self._storage.get_item(item.id)
 
+    def rename_item(self, group_id: int, item_id: int, new_name: str) -> Item:
+        """Give an open item a more exact name ('milk' -> 'Lactaid 2% milk')."""
+        item = self._open_item_by_id(group_id, item_id)
+        self._storage.rename_item(item.id, clean_item_name(new_name))
+        return self._storage.get_item(item.id)
+
+    def open_item(self, group_id: int, item_id: int) -> Item:
+        """An item that's still on the list, by id (it may have been removed or paid for)."""
+        return self._open_item_by_id(group_id, item_id)
+
+    def set_price_by_id(self, group_id: int, item_id: int, price_cents: int) -> Item:
+        item = self._open_item_by_id(group_id, item_id)
+        self._storage.set_item_price(item.id, price_cents)
+        return self._storage.get_item(item.id)
+
+    def change_split_by_id(self, group_id: int, actor: Person, item_id: int, split: SplitRequest) -> Item:
+        item = self._open_item_by_id(group_id, item_id)
+        split_type, members = self._resolve_split(group_id, actor, split)
+        self._storage.set_item_split(item.id, split_type, members)
+        return self._storage.get_item(item.id)
+
+    def _open_item_by_id(self, group_id: int, item_id: int) -> Item:
+        for item in self._storage.open_items(group_id):
+            if item.id == item_id:
+                return item
+        raise GroceryError("That item isn't on the list anymore (it was removed or paid for).")
+
     def repeat_last_trip(self, group_id: int, actor: Person) -> list[Item]:
         """Put everything from the last trip back on the list, split the same way, unpriced.
 

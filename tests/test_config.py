@@ -79,3 +79,12 @@ def test_bad_backup_count_names_the_setting(tmp_path):
 
     with pytest.raises(ValueError, match="BACKUP_KEEP in .env must be a whole number"):
         load_settings(env_file)
+
+
+def test_chat_ai_settings(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("DISCORD_TOKEN=abc\n")
+    assert load_settings(env_file).chat_ai_model == "qwen2.5:3b"  # on by default
+    env_file.write_text("DISCORD_TOKEN=abc\nCHAT_AI_MODEL=\nCHAT_AI_URL=http://otherbox:11434\n")
+    settings = load_settings(env_file)
+    assert (settings.chat_ai_model, settings.chat_ai_url) == ("", "http://otherbox:11434")

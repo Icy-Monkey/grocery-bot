@@ -1,0 +1,386 @@
+"""Chatting with the bot: one message in, one result out.
+
+The bot remembers what it just asked each person (for EXPIRES), so a reply
+like "Lactaid 2%, 4.99, everyone" or "yes" is read as an answer. Everything
+it does goes through GroceryService, the same code the slash commands use,
+so the rules and the money math are the same either way.
+
+Results are plain data; the bot layer turns them into messages.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+from core.chat import (
+    AddItems,
+    ChangeSplit,
+    Details,
+    Greeting,
+    Help,
+    Intent,
+    Join,
+    NotUnderstood,
+    RecordPayment,
+    RemoveItems,
+    SetPrice,
+    ShowBalances,
+    ShowList,
+    Thanks,
+    intent_from_ai,
+    name_with_kind,
+    read_details,
+    refers_back,
+    understand,
+    yes_or_no,
+)
+from core.errors import GroceryError
+from core.models import Item, Person
+from core.splitting import item_shares
+from services.grocery import BalanceReport, GroceryService, JoinResult, ShoppingList, SplitRequest, TripReport
+
+EXPIRES = timedelta(minutes=15)  # how long the bot waits for an answer to its question
+
+
+# --- Results ---
+
+
+@dataclass(frozen=True)
+class ItemSummary:
+    """Everything worth repeating back about an item: name, price, who shares it, each share."""
+
+    item: Item
+    people: dict[int, Person]
+    shares: dict[int, int] | None  # person id -> cents; None until it has a price
+    last_price: int | None  # what it cost last time, if it was bought before
+
+
+@dataclass(frozen=True)
+class ItemsAdded:
+    items: tuple[ItemSummary, ...]
+    ask_kind: bool = False  # the bot asks follow-up questions about the one item it added
+    ask_price: bool = False
+    ask_split: bool = False
+
+
+@dataclass(frozen=True)
+class ItemUpdated:
+    item: ItemSummary
+    changed: bool = True  # False: they said "any"/"skip", so it stays as it was
+
+
+@dataclass(frozen=True)
+class ItemsRemoved:
+    items: tuple[Item, ...]
+
+
+@dataclass(frozen=True)
+class PriceSet:
+    item: ItemSummary
+
+
+@dataclass(frozen=True)
+class SplitChanged:
+    item: ItemSummary
+
+
+@dataclass(frozen=True)
+class ListShown:
+    shopping: ShoppingList
+
+
+@dataclass(frozen=True)
+class BalancesShown:
+    report: BalanceReport
+    viewer: Person
+
+
+@dataclass(frozen=True)
+class ConfirmPayment:
+    """Recording a payment creates debts, so the bot asks first."""
+
+    item_count: int
+    total_cents: int
+
+
+@dataclass(frozen=True)
+class PaymentRecorded:
+    report: TripReport
+
+
+@dataclass(frozen=True)
+class ConfirmGuess:
+    """'I don't understand. Are you asking me to ...?'"""
+
+    guess: Intent
+
+
+@dataclass(frozen=True)
+class ConfirmAddWithPrice:
+    """They set a price for something that isn't on the list: offer to add it."""
+
+    name: str
+    price_cents: int
+
+
+@dataclass(frozen=True)
+class Joined:
+    result: JoinResult
+
+
+@dataclass(frozen=True)
+class Declined:
+    pass
+
+
+@dataclass(frozen=True)
+class NeedAnswer:
+    """They were asked about an item but the reply wasn't readable as an answer."""
+
+    item_name: str
+
+
+@dataclass(frozen=True)
+class Understood:
+    """Replies that need no data: greetings, thanks, help, and 'I don't understand'."""
+
+    kind: str  # "greeting", "thanks", "help", "not understood"
+    name: str = ""
+
+
+@dataclass(frozen=True)
+class Problem:
+    message: str
+
+
+ChatResult = (
+    ItemsAdded | ItemUpdated | ItemsRemoved | PriceSet | SplitChanged | ListShown | BalancesShown | ConfirmPayment
+    | PaymentRecorded | ConfirmGuess | ConfirmAddWithPrice | Joined | Declined | NeedAnswer | Understood | Problem
+)
+
+
+# --- What the bot is waiting for ---
+
+
+# Readings where the word patterns are most often wrong, so an AI model's reading may do better.
+# (Greetings, thanks, help, the list and balances are simple enough for the patterns.)
+_AI_MAY_IMPROVE = (AddItems, RemoveItems, SetPrice, ChangeSplit, RecordPayment, NotUnderstood)
+
+
+def _better_of(patterns: Intent | NotUnderstood, ai: Intent | None) -> Intent | NotUnderstood:
+    """The AI's reading, if it can be trusted. If the patterns understood the message, the AI may
+    fix the details ('couple avocados' -> 'avocados') but not change what's being asked for."""
+    if ai is None:
+        return patterns
+    if isinstance(patterns, NotUnderstood) or type(ai) is type(patterns):
+        return ai
+    return patterns
+
+
+def _readable_answer(text: str) -> bool:
+    """True if the text reads as brand / price / split (or 'skip')."""
+    try:
+        details = read_details(text)
+    except GroceryError:
+        return True  # e.g. "$0": an answer, just a wrong one; the answer path explains
+    return details.skip or not details.empty
+
+
+def _is_answer(intent: Intent | NotUnderstood) -> bool:
+    """While waiting for brand/price/split: 'Lactaid 2%, 4.99' or 'it's 4.99' is an answer;
+    'bananas are 1.29' or 'add eggs' names its own item, so it's a new request."""
+    if isinstance(intent, NotUnderstood):
+        return True
+    return isinstance(intent, (SetPrice, ChangeSplit)) and refers_back(intent.name)
+
+
+@dataclass(frozen=True)
+class _AskedAboutItem:
+    item_id: int
+    item_name: str
+    asked_at: datetime
+
+
+@dataclass(frozen=True)
+class _AskedYesNo:
+    action: Intent  # what to do if they say yes
+    asked_at: datetime
+
+
+class ChatService:
+    def __init__(
+        self,
+        grocery: GroceryService,
+        parse_split: Callable[[str], SplitRequest],
+        clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    ) -> None:
+        self._grocery = grocery
+        self._parse_split = parse_split  # the bot's parser: it knows Discord's <@123> mentions
+        self._clock = clock
+        self._waiting: dict[tuple[int, int], _AskedAboutItem | _AskedYesNo] = {}
+
+    def needs_reading(self, group_id: int, discord_user_id: int, text: str) -> bool:
+        """True if an AI model's reading of this message could help, so it's worth asking one.
+        Not for 'yes', answers to the bot's questions, greetings or thanks."""
+        waiting = self._still_waiting((group_id, discord_user_id))
+        if yes_or_no(text) is not None:
+            return False
+        intent = understand(text)
+        if isinstance(waiting, _AskedAboutItem) and _is_answer(intent):
+            return not _readable_answer(text)  # "we also need eggs" isn't an answer; maybe a request
+        return isinstance(intent, _AI_MAY_IMPROVE)
+
+    def handle(
+        self, group_id: int, discord_user_id: int, display_name: str, text: str, reading: object = None
+    ) -> ChatResult:
+        """Answer one message from one person. `reading` is an AI model's answer (core.chat.AI_SHAPE),
+        if one was asked; it's only used when core.chat.intent_from_ai trusts it."""
+        key = (group_id, discord_user_id)
+        waiting = self._still_waiting(key)
+        self._waiting.pop(key, None)
+        try:
+            if isinstance(waiting, _AskedYesNo):
+                answer = yes_or_no(text)
+                if answer is True:
+                    return self._do(key, display_name, waiting.action, confirmed=True)
+                if answer is False:
+                    return Declined()
+                # Anything else is a new message: the question is dropped.
+            intent = understand(text)
+            if isinstance(waiting, _AskedAboutItem) and _is_answer(intent):
+                if reading is not None and not _readable_answer(text):
+                    request = intent_from_ai(reading, text)
+                    if request is not None:
+                        return self._do(key, display_name, request)
+                return self._answer_about_item(key, display_name, waiting, text)
+            if reading is not None and isinstance(intent, _AI_MAY_IMPROVE):
+                intent = _better_of(intent, intent_from_ai(reading, text))
+            return self._do(key, display_name, intent)
+        except GroceryError as error:
+            return Problem(str(error))
+
+    def _still_waiting(self, key: tuple[int, int]) -> _AskedAboutItem | _AskedYesNo | None:
+        waiting = self._waiting.get(key)
+        if waiting is not None and self._clock() - waiting.asked_at > EXPIRES:
+            return None
+        return waiting
+
+    # --- Doing what was asked ---
+
+    def _do(self, key: tuple[int, int], display_name: str, intent: Intent | NotUnderstood, confirmed: bool = False) -> ChatResult:
+        group_id, user_id = key
+        if isinstance(intent, Greeting):
+            return Understood("greeting", display_name)
+        if isinstance(intent, Thanks):
+            return Understood("thanks", display_name)
+        if isinstance(intent, Help):
+            return Understood("help")
+        if isinstance(intent, Join):
+            return Joined(self._grocery.join(group_id, user_id, display_name))
+        if isinstance(intent, NotUnderstood):
+            if intent.guess is None:
+                return Understood("not understood")
+            self._waiting[key] = _AskedYesNo(intent.guess, self._clock())
+            return ConfirmGuess(intent.guess)
+
+        actor = self._grocery.require_member(group_id, user_id, display_name)
+        if isinstance(intent, (SetPrice, ChangeSplit)) and refers_back(intent.name):
+            return Problem(f"Which item do you mean? Say it like \"milk is 4.99\" or \"the chips are for me\".")
+        if isinstance(intent, ShowList):
+            return ListShown(self._grocery.shopping_list(group_id))
+        if isinstance(intent, ShowBalances):
+            return BalancesShown(self._grocery.balances(group_id), actor)
+        if isinstance(intent, RecordPayment):
+            return self._payment(key, actor, confirmed)
+        if isinstance(intent, AddItems):
+            return self._add(key, actor, intent)
+        if isinstance(intent, RemoveItems):
+            return ItemsRemoved(tuple(self._grocery.remove_item(group_id, actor, name) for name in intent.names))
+        if isinstance(intent, SetPrice):
+            return self._set_price(key, actor, intent)
+        if isinstance(intent, ChangeSplit):
+            item = self._grocery.change_split(group_id, actor, intent.name, self._parse_split(intent.split_text))
+            return SplitChanged(self._summary(group_id, item))
+        raise AssertionError(f"Unhandled intent: {intent}")
+
+    def _add(self, key: tuple[int, int], actor: Person, intent: AddItems) -> ItemsAdded:
+        group_id = key[0]
+        split = self._parse_split(intent.split_text) if intent.split_text else SplitRequest()
+        items = self._grocery.add_items(group_id, actor, intent.names, intent.price_cents, split)
+        summaries = tuple(self._summary(group_id, item) for item in items)
+        missing_price = intent.price_cents is None
+        missing_split = intent.split_text is None
+        if len(items) == 1 and (missing_price or missing_split):
+            # Added already (so nothing is lost if nobody answers); ask to fill in the rest.
+            self._waiting[key] = _AskedAboutItem(items[0].id, items[0].name, self._clock())
+            return ItemsAdded(summaries, ask_kind=True, ask_price=missing_price, ask_split=missing_split)
+        return ItemsAdded(summaries)
+
+    def _payment(self, key: tuple[int, int], actor: Person, confirmed: bool) -> ChatResult:
+        group_id = key[0]
+        shopping = self._grocery.shopping_list(group_id)
+        if not shopping.items:
+            return Problem("The list is empty, so there's nothing to pay for.")
+        if shopping.unpriced:
+            names = ", ".join(item.name for item in shopping.unpriced)
+            return Problem(f"Before I record it, these need prices: {names}. Tell me like \"@me milk is 4.99\".")
+        if not confirmed:
+            self._waiting[key] = _AskedYesNo(RecordPayment(), self._clock())
+            return ConfirmPayment(len(shopping.items), shopping.total_cents)
+        return PaymentRecorded(self._grocery.record_payment(group_id, actor))
+
+    def _set_price(self, key: tuple[int, int], actor: Person, intent: SetPrice) -> ChatResult:
+        group_id = key[0]
+        open_items = self._grocery.shopping_list(group_id).items
+        on_list = any(intent.name.casefold() in item.name.casefold() for item in open_items)
+        if not on_list and intent.price_cents is not None:
+            action = AddItems((intent.name,), intent.price_cents)
+            self._waiting[key] = _AskedYesNo(action, self._clock())
+            return ConfirmAddWithPrice(intent.name, intent.price_cents)
+        if intent.price_cents is None:
+            item = self._grocery.set_price_to_last(group_id, actor, intent.name)
+        else:
+            item = self._grocery.set_price(group_id, actor, intent.name, intent.price_cents)
+        return PriceSet(self._summary(group_id, item))
+
+    # --- Answers to "which brand? what price? who shares it?" ---
+
+    def _answer_about_item(self, key: tuple[int, int], display_name: str, waiting: _AskedAboutItem, text: str) -> ChatResult:
+        group_id, user_id = key
+        try:
+            details = read_details(text)
+        except GroceryError as error:  # e.g. "$0": keep waiting for a proper answer
+            self._waiting[key] = waiting
+            return Problem(str(error))
+        if details.empty and not details.skip:
+            self._waiting[key] = waiting
+            return NeedAnswer(waiting.item_name)
+        item = self._grocery.open_item(group_id, waiting.item_id)
+        if details.skip:
+            return ItemUpdated(self._summary(group_id, item), changed=False)
+        actor = self._grocery.require_member(group_id, user_id, display_name)
+        try:
+            return ItemUpdated(self._apply(group_id, actor, item, details))
+        except GroceryError:
+            self._waiting[key] = waiting  # e.g. an unknown name in the split: let them try again
+            raise
+
+    def _apply(self, group_id: int, actor: Person, item: Item, details: Details) -> ItemSummary:
+        price = details.price_cents
+        if details.same_price and price is None:
+            price = self._grocery.shopping_list(group_id).last_price(item)
+            if price is None:
+                raise GroceryError(f"I don't know what {item.name} cost before. Tell me a price, like 4.99.")
+        split = self._parse_split(details.split_text) if details.split_text else None  # check names before changing anything
+        if details.kind:
+            item = self._grocery.rename_item(group_id, item.id, name_with_kind(item.name, details.kind))
+        if price is not None:
+            item = self._grocery.set_price_by_id(group_id, item.id, price)
+        if split is not None:
+            item = self._grocery.change_split_by_id(group_id, actor, item.id, split)
+        return self._summary(group_id, item)
+
+    def _summary(self, group_id: int, item: Item) -> ItemSummary:
+        shopping = self._grocery.shopping_list(group_id)
+        shares = item_shares(item) if item.price_cents is not None else None
+        return ItemSummary(item, shopping.people, shares, shopping.last_price(item))
