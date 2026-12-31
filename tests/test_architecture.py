@@ -18,6 +18,7 @@ FORBIDDEN = {
     "storage": {"discord", "services", "bot"},
     "services": {"discord", "sqlite3", "bot"},
     "bot": {"sqlite3", "storage.database"},
+    "ai": {"discord", "sqlite3", "storage", "services", "bot", "config"},  # outside AI models only
 }
 
 

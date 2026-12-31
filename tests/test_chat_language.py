@@ -238,6 +238,7 @@ def test_yes_or_no(text, answer):
     ("just add it", Details(skip=True)),
     ("doesn't matter", Details(skip=True)),
     ("yes", Details(skip=True)),
+    ("no", Details(skip=True)),
     ("hmm what", Details()),  # not a brand: the bot asks again
     ("is the organic one better?", Details()),
     ("wait which milk", Details()),

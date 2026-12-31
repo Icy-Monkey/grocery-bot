@@ -419,8 +419,8 @@ def yes_or_no(text: str) -> bool | None:
 def read_details(text: str) -> Details:
     """Read an answer like 'Lactaid 2%, 4.99, split evenly' (in any order, any parts left out)."""
     message = clean_message(text)
-    if _SKIP.match(message) or yes_or_no(message) is True:
-        return Details(skip=True)
+    if _SKIP.match(message) or yes_or_no(message) is not None:
+        return Details(skip=True)  # "yes"/"no"/"nah" to "which brand?": keep it as it is
     rest = _ANY_BRAND.sub(" ", message)
 
     same_price = False
@@ -460,7 +460,8 @@ def read_details(text: str) -> Details:
 
 _NOT_A_KIND = re.compile(
     r"\b(?:i|you|u|we|they|he|she|it|is|are|was|were|do|does|did|what|why|how|who|when|where|which|hmm+|huh|uh+|"
-    r"um+|lol|lmao|idk|wait|ok|okay|yes|no|maybe|and|or|with|for|can|could|should|would)\b",
+    r"um+|lol|lmao|idk|wait|ok|okay|yes|no|maybe|and|or|with|for|can|could|should|would|"
+    r"like|about|around|roughly|approximately|probably|bucks?|dollars?)\b",
     I,
 )
 
@@ -476,3 +477,118 @@ def name_with_kind(name: str, kind: str) -> str:
         return kind
     return f"{kind} {name}"
 
+
+
+# --- Reading with an AI model (optional; see docs/decisions/0012) ---
+#
+# The model only fills in AI_SHAPE. intent_from_ai() then checks its answer
+# against the message itself, so a made-up item, price or split is thrown away
+# and the word patterns above are used instead.
+
+AI_INSTRUCTIONS = """You read messages sent to a grocery-list bot shared by roommates and say what the sender wants.
+action: add (put items on the list), remove (take items off), set_price (an item's price),
+change_split (who shares an item's cost), show_list, show_balances (who owes whom),
+paid (the sender paid for the groceries), join (join the group), help, unclear (anything else, or not about groceries).
+items: the grocery item names, lowercase, without amounts like "a gallon of". price: dollars as a number, or null.
+split: who shares the cost: "everyone", "me", or names like "me, Sam"; null if not said.
+Never guess a price or split that was not said."""
+
+AI_SHAPE = {
+    "type": "object",
+    "properties": {
+        "action": {
+            "type": "string",
+            "enum": ["add", "remove", "set_price", "change_split", "show_list", "show_balances",
+                     "paid", "join", "help", "unclear"],
+        },
+        "items": {"type": "array", "items": {"type": "string"}},
+        "price": {"type": ["number", "null"]},
+        "split": {"type": ["string", "null"]},
+    },
+    "required": ["action", "items", "price", "split"],
+}
+
+_SPLIT_FOR_ME = re.compile(r"\b(?:me|i|i'?m|my|myself|mine)\b", I)
+_SPLIT_FOR_ALL = re.compile(r"\b(?:everyone|everybody|all|evenly|equally|split|share|us)\b", I)
+_ASKS_FOR_HELP = re.compile(r"\b(?:help|what\s+can\s+you|how\s+do\s+i|commands?)\b", I)
+
+
+def intent_from_ai(answer: object, message: str) -> Intent | None:
+    """Turn a model's answer (AI_SHAPE) into an intent, or None if it can't be trusted.
+
+    Every part must be backed by the message: items must be words in it, a price
+    needs a number in it, a split needs words like "me", "Sam" or "split"."""
+    if not isinstance(answer, dict):
+        return None
+    action = answer.get("action")
+    items = _ai_items(answer.get("items"), message)
+    price = _ai_price(answer.get("price"), message)
+    split = _ai_split(answer.get("split"), message)
+    if action == "add" and items:
+        return AddItems(tuple(items), price if len(items) == 1 else None, split)
+    if action == "remove" and items:
+        return RemoveItems(tuple(items))
+    if action == "set_price" and len(items) == 1 and price is not None:
+        return SetPrice(items[0], price)
+    if action == "change_split" and len(items) == 1 and split is not None:
+        return ChangeSplit(items[0], split)
+    if action == "show_list":
+        return ShowList()
+    if action == "show_balances":
+        return ShowBalances()
+    if action == "paid" and "?" not in message and not QUESTION_WORDS.match(message.strip()):
+        return RecordPayment()  # the bot still asks "yes or no?" before recording it
+    if action == "join":
+        return Join()
+    if action == "help" and _ASKS_FOR_HELP.search(message):
+        return Help()
+    return None
+
+
+def _ai_items(items: object, message: str) -> list[str]:
+    """The item names that really are in the message ('avocados' for 'a couple avocados')."""
+    if not isinstance(items, list) or len(items) > 20:
+        return []
+    found = []
+    for item in items:
+        if not isinstance(item, str):
+            return []
+        name = _tidy_name(item)
+        if not name or not _said(name, message):
+            return []  # one made-up item: don't trust any of it
+        found.append(name)
+    return found
+
+
+def _said(name: str, message: str) -> bool:
+    """True if every word of the name is in the message (a plural 's' may differ)."""
+    said = message.casefold()
+    return all(word.casefold().rstrip("s") in said for word in re.findall(r"[\w'-]+", name))
+
+
+def _ai_price(price: object, message: str) -> int | None:
+    if isinstance(price, bool) or not isinstance(price, (int, float)) or not re.search(r"\d", message):
+        return None
+    try:
+        return parse_cents(f"{price:.2f}")
+    except GroceryError:
+        return None  # $0, or too big
+
+
+def _ai_split(split: object, message: str) -> str | None:
+    """Only a split the message talks about: 'sam and i will pay' -> 'me, Sam'."""
+    if not isinstance(split, str) or not split.strip():
+        return None
+    people = [part.strip() for part in re.split(r",|\band\b", split) if part.strip()]
+    people = ["me" if p.casefold() in {"i", "myself", "me"} else p for p in people]
+    for person in people:
+        lowered = person.casefold()
+        if lowered == "me":
+            if not _SPLIT_FOR_ME.search(message):
+                return None
+        elif lowered in {"everyone", "everybody", "all"}:
+            if not _SPLIT_FOR_ALL.search(message):
+                return None
+        elif person.casefold() not in message.casefold():
+            return None
+    return ", ".join("everyone" if p.casefold() in {"everybody", "all"} else p for p in people)
