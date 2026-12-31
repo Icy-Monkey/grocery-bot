@@ -1,0 +1,132 @@
+"""Store products and locations (Kroger and its stores: Fred Meyer, QFC, Ralphs...).
+
+Plain data and rules, no internet: stores/kroger.py fetches the JSON, this file
+turns it into StoreProduct / StoreLocation and picks the best match for an item.
+The JSON shapes follow Kroger's public Products and Locations APIs; anything
+missing just becomes None, so an unexpected reply can't crash the bot.
+"""
+
+import re
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+
+# What people call each store -> words that appear in Kroger's "chain" field.
+CHAINS = {
+    "fred meyer": "FRED", "fred meyers": "FRED", "freddys": "FRED", "freddy's": "FRED", "fm": "FRED",
+    "qfc": "QFC", "quality food centers": "QFC",
+    "kroger": "KROGER", "ralphs": "RALPHS", "king soopers": "KING SOOPERS", "smiths": "SMITHS", "smith's": "SMITHS",
+    "fry's": "FRYS", "frys": "FRYS", "dillons": "DILLONS", "harris teeter": "HARRIS TEETER", "mariano's": "MARIANO",
+    "pick n save": "PICK N SAVE", "food 4 less": "FOOD 4 LESS", "city market": "CITY MARKET",
+}
+
+
+@dataclass(frozen=True)
+class StoreLocation:
+    location_id: str  # Kroger's id for one store, like "70100023"
+    chain: str  # "FRED MEYER", "QFC", ...
+    name: str  # "Fred Meyer - Ballard"
+    address: str  # "915 NW 45th St, Seattle, WA 98107"
+
+
+@dataclass(frozen=True)
+class StoreProduct:
+    product_id: str
+    upc: str  # the barcode number; what a cart needs later
+    description: str  # "Kroger 2% Reduced Fat Milk"
+    brand: str
+    size: str  # "1 gal"
+    price_cents: int | None  # regular price at the chosen store (None without a store, or if unknown)
+    sale_cents: int | None  # the sale price, if it's on sale
+    aisle: str | None  # "Aisle 12", or a department like "Dairy"
+    stock: str | None  # "HIGH", "LOW" or "TEMPORARILY_OUT_OF_STOCK"
+
+    @property
+    def best_price_cents(self) -> int | None:
+        """What you'd pay today: the sale price if it's lower."""
+        if self.sale_cents is not None and (self.price_cents is None or self.sale_cents < self.price_cents):
+            return self.sale_cents
+        return self.price_cents
+
+    @property
+    def out_of_stock(self) -> bool:
+        return (self.stock or "").upper().startswith("TEMPORARILY_OUT")
+
+
+def dollars_to_cents(value: object) -> int | None:
+    """Kroger sends prices as dollars (3.49). Decimal keeps it exact: int(4.35 * 100) would give 434."""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        cents = Decimal(str(value)) * 100
+    except InvalidOperation:
+        return None
+    if cents <= 0 or cents != cents.to_integral_value():
+        return None  # Kroger uses 0 for "no sale price"
+    return int(cents)
+
+
+def location_from_json(data: object) -> StoreLocation | None:
+    """One store from the Locations API."""
+    if not isinstance(data, dict) or not data.get("locationId"):
+        return None
+    address = data.get("address") or {}
+    street = address.get("addressLine1", "")
+    place = " ".join(part for part in (address.get("state", ""), address.get("zipCode", "")) if part)
+    full = ", ".join(part for part in (street, address.get("city", ""), place) if part)
+    return StoreLocation(str(data["locationId"]), str(data.get("chain", "")), str(data.get("name", "")), full)
+
+
+def product_from_json(data: object) -> StoreProduct | None:
+    """One product from the Products API. Price, aisle and stock only come when a store was given."""
+    if not isinstance(data, dict) or not data.get("productId"):
+        return None
+    items = data.get("items") or [{}]
+    item = items[0] if isinstance(items[0], dict) else {}
+    price = item.get("price") or {}
+    aisle = _aisle(data.get("aisleLocations") or [])
+    return StoreProduct(
+        product_id=str(data["productId"]),
+        upc=str(data.get("upc", "")),
+        description=_plain(str(data.get("description", ""))),
+        brand=_plain(str(data.get("brand", ""))),
+        size=str(item.get("size", "")),
+        price_cents=dollars_to_cents(price.get("regular")),
+        sale_cents=dollars_to_cents(price.get("promo")),
+        aisle=aisle,
+        stock=(item.get("inventory") or {}).get("stockLevel"),
+    )
+
+
+def _aisle(locations: list) -> str | None:
+    if not locations or not isinstance(locations[0], dict):
+        return None
+    first = locations[0]
+    number = str(first.get("number", "")).strip()
+    description = str(first.get("description", "")).strip()
+    if number and number != "0":
+        return f"Aisle {number}"
+    return description.title() or None
+
+
+def _plain(text: str) -> str:
+    """Drop trademark signs: 'Kroger® Milk' -> 'Kroger Milk'."""
+    return " ".join(re.sub(r"[®™©]", "", text).split())
+
+
+def chain_word(text: str) -> str | None:
+    """'fred meyer' -> 'FRED', 'QFC' -> 'QFC'; None if it isn't a store we know."""
+    return CHAINS.get(" ".join(text.lower().split()))
+
+
+def best_matches(products: list[StoreProduct], item: str, limit: int = 3) -> list[StoreProduct]:
+    """The products most like what's on the list: all of the item's words in the description first,
+    then in stock, then cheaper. 'Lactaid 2% milk' prefers Lactaid; 'milk' takes the cheapest milk."""
+    words = [word for word in re.findall(r"[\w%']+", re.sub(r"\([^)]*\)", " ", item.lower())) if len(word) > 1]
+
+    def score(product: StoreProduct) -> tuple:
+        text = f"{product.brand} {product.description}".lower()
+        found = sum(1 for word in words if word in text)
+        price = product.best_price_cents
+        return (-found, product.out_of_stock, price is None, price or 0)
+
+    return sorted(products, key=score)[:limit]
