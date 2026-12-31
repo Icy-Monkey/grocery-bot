@@ -11,7 +11,7 @@ from core.items import same_name
 from core.models import Item, Person, SplitType
 from core.money import format_cents
 from core.reminders import DAYS, Reminder
-from core.store import StoreLocation, StoreProduct
+from core.store import StoreLocation, StoreProduct, unit_price
 from services.grocery import (
     BalanceReport,
     DueReminder,
@@ -399,7 +399,20 @@ def store_status(store: StoreLocation | None) -> str:
     return f"🏪 Your store is {store_line(store)}. Change it with `/store zip:<your zip>`."
 
 
-def product_line(product: StoreProduct) -> str:
+def unit_price_text(product: StoreProduct) -> str | None:
+    """Like a shelf tag: '7.8¢/fl oz', '$5.49/lb', '$0.67 each'. None if the size is unclear."""
+    unit = unit_price(product)
+    if unit is None:
+        return None
+    cents, kind = unit
+    if kind == "volume":
+        return f"{float(cents):.1f}¢/fl oz"
+    per = cents * 16 if kind == "weight" else cents  # per lb, or per item
+    text = format_cents(round(per))
+    return f"{text}/lb" if kind == "weight" else f"{text} each"
+
+
+def product_line(product: StoreProduct, show_unit_price: bool = False) -> str:
     """'**QFC 1% Lowfat Milk Half Gallon** (1/2 gal): $2.89 · Aisle 100'"""
     text = f"**{escape_markdown(product.description)}**"
     if product.size:
@@ -412,6 +425,9 @@ def product_line(product: StoreProduct) -> str:
     else:
         price = f"**{format_cents(best)}**"
     details = [price]
+    per_unit = unit_price_text(product) if show_unit_price else None
+    if per_unit:
+        details.append(per_unit)
     if product.aisle:
         details.append(escape_markdown(product.aisle))
     if product.out_of_stock:
@@ -426,8 +442,10 @@ def found(result: FindResult) -> str:
     query = escape_markdown(result.query)
     if not result.products:
         return f"I couldn't find **{query}** at {where}. Try other words, like a brand or a simpler name."
-    lines = [f"🔎 **{query}** at {where}:"]
-    lines += [f"{number}. {product_line(product)}" for number, product in enumerate(result.products, start=1)]
+    heading = "cheapest first, by price per amount" if result.cheapest else None
+    lines = [f"🔎 **{query}** at {where}" + (f" ({heading}):" if heading else ":")]
+    lines += [f"{number}. {product_line(product, show_unit_price=result.cheapest)}"
+              for number, product in enumerate(result.products, start=1)]
     return "\n".join(lines)
 
 

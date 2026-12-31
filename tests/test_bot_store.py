@@ -84,3 +84,23 @@ def test_without_an_app_key(storage, service):
 
 def test_bot_without_stores_at_all(chat):
     assert "KROGER_CLIENT_ID" in chat.run("find", item="eggs").text
+
+
+def test_unit_price_text():
+    from bot.formatting import unit_price_text
+
+    def item(size, price):
+        return StoreProduct("1", "", "x", "", size, price, None, None, None)
+
+    assert unit_price_text(item("1/2 gal", 499)) == "7.8¢/fl oz"
+    assert unit_price_text(item("1 lb", 849)) == "$8.49/lb"
+    assert unit_price_text(item("8 oz", 249)) == "$4.98/lb"
+    assert unit_price_text(item("12 ct", 269)) == "$0.22 each"
+    assert unit_price_text(item("14.06", 269)) is None
+
+
+def test_find_cheapest_shows_price_per_amount(shop):
+    shop.run("store", zip="98105", chain="QFC")
+    reply = shop.run("find", item="cheapest eggs").text
+    assert reply.startswith("🔎 **cheapest eggs** at QFC - University Village (cheapest first, by price per amount):")
+    assert "**$6.00** on sale (usually $6.79) · $0.33 each · Aisle 22" in reply

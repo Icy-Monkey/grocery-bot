@@ -9,6 +9,7 @@ missing just becomes None, so an unexpected reply can't crash the bot.
 import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 
 # What people call each store -> words that appear in Kroger's "chain" field.
 CHAINS = {
@@ -100,7 +101,7 @@ def product_from_json(data: object) -> StoreProduct | None:
     return StoreProduct(
         product_id=str(data["productId"]),
         upc=str(data.get("upc", "")),
-        description=_plain(str(data.get("description", ""))),
+        description=_without_ads(_plain(str(data.get("description", "")))),
         brand=_plain(str(data.get("brand", ""))),
         size=str(item.get("size", "")),
         price_cents=regular,
@@ -119,6 +120,15 @@ def _aisle(locations: list) -> str | None:
     if number and number != "0":
         return f"Aisle {number}"
     return description.title() or None
+
+
+# Shelf tags are shouted in capitals ("BIG DEAL!"), so a brand called "Big Deal" stays.
+_ADS = re.compile(r"\s*(?:\bBIG DEAL!?|\((?i:limit|while supplies)[^)]*\)|\bNEW!)")
+
+
+def _without_ads(text: str) -> str:
+    """Drop shelf-tag words from names: 'Ground Beef 3 LB BIG DEAL! (Limit 2 at sale price)' -> 'Ground Beef 3 LB'."""
+    return " ".join(_ADS.sub(" ", text).split()) or text
 
 
 def _plain(text: str) -> str:
@@ -153,6 +163,82 @@ _FILLER = re.compile(
     re.I,
 )
 _CHEAPEST = re.compile(r"\b(?:cheapest|cheaper|cheap|least\s+expensive|lowest\s+price|on\s+sale|budget)\b", re.I)
+
+
+# --- Unit prices: "$4.99 for 1/2 gal" is cheaper than "$2.19 for 1 pt" ---
+
+# Each unit -> (what it measures, how many base units: fl oz for volume, oz for weight, 1 for count)
+_UNITS = {
+    "fl oz": ("volume", Fraction(1)), "gal": ("volume", Fraction(128)), "gallon": ("volume", Fraction(128)),
+    "qt": ("volume", Fraction(32)), "quart": ("volume", Fraction(32)), "pt": ("volume", Fraction(16)),
+    "pint": ("volume", Fraction(16)), "l": ("volume", Fraction("33.814")), "liter": ("volume", Fraction("33.814")),
+    "litre": ("volume", Fraction("33.814")), "ml": ("volume", Fraction("0.033814")),
+    "oz": ("weight", Fraction(1)), "lb": ("weight", Fraction(16)), "pound": ("weight", Fraction(16)),
+    "kg": ("weight", Fraction("35.274")), "g": ("weight", Fraction("0.035274")),
+    "ct": ("count", Fraction(1)), "count": ("count", Fraction(1)), "ea": ("count", Fraction(1)),
+    "each": ("count", Fraction(1)), "roll": ("count", Fraction(1)),
+}
+_SPELLINGS = [(r"\bonz\b", "oz"), (r"\bounces?\b", "oz"), (r"\blbr\b", "lb"), (r"\blbs\b", "lb"), (r"\bpounds\b", "pound"),
+              (r"\bfl\.?\s*oz\b", "fl oz"), (r"\bgallons\b", "gallon"), (r"\bliters\b", "liter"), (r"\brolls\b", "roll"),
+              (r"\bquarts\b", "quart"), (r"\bpints\b", "pint")]
+_PACKS = {"can", "cans", "bottle", "bottles", "pk", "pack", "packs"}  # "12 cans / 12 fl oz": 12 of 12 oz each
+_COUNTS = {"ct", "count"}  # "12 ct": 12 items; with a size it's ambiguous (see parse_size)
+_PIECES = {"stick", "sticks", "slice", "slices"}  # "4 sticks / 16 oz": 16 oz cut into 4
+_NUMBER = r"\d+(?:\.\d+)?(?:\s+\d+/\d+)?|\d+/\d+"
+_AMOUNT = re.compile(rf"^({_NUMBER})\s*([a-z][a-z ]*?)\.?$")
+
+
+def _number(text: str) -> Fraction:
+    """'1/2' -> 1/2, '7 3/4' -> 31/4, '5.3' -> 53/10."""
+    return sum((Fraction(part) for part in text.split()), Fraction(0))
+
+
+def parse_size(size: str) -> tuple[Fraction, str] | None:
+    """How much is in the package, in base units (fl oz, oz, or items):
+    '1/2 gal' -> (64, 'volume'); '12 cans / 12 fl oz' -> (144, 'volume'); '4 sticks / 16 oz' -> (16, 'weight');
+    '12 ct' -> (12, 'count'). None when it's unclear, because a wrong unit price is worse than none:
+    '14.06' (no unit), '8 - 14.9 fl oz', and '10 ct / 17.5 oz' (Kroger writes both "10 tortillas, 17.5 oz in all"
+    and "4 yogurts of 5.3 oz each" this way)."""
+    text = size.lower().strip()
+    for pattern, spelling in _SPELLINGS:
+        text = re.sub(pattern, spelling, text)
+    parts = []
+    for piece in re.split(r"\s+/\s*|\s*/\s+|,", text):  # "12 cans / 12 fl oz", but "1/2 gal" is a fraction
+        if piece.strip():
+            match = _AMOUNT.match(piece.strip())
+            if not match:
+                return None
+            parts.append((_number(match.group(1)), match.group(2).strip()))
+    measures = [(amount, unit) for amount, unit in parts if unit in _UNITS and _UNITS[unit][0] != "count"]
+    if len(measures) > 1:
+        return None
+    if measures:
+        amount, unit = measures[0]
+        kind, base = _UNITS[unit]
+        total = amount * base
+        for amount, unit in parts:
+            if (amount, unit) == measures[0] or unit in _PIECES:
+                continue
+            if unit in _PACKS or (unit in _COUNTS and kind == "volume"):
+                total *= amount  # "12 cans / 12 fl oz", "12 ct / 12 fl oz" (drinks are always per can)
+            else:
+                return None  # "10 ct / 17.5 oz": in all, or each? Don't guess.
+        return total, kind
+    if not parts or any(unit not in _UNITS and unit not in _PACKS for _, unit in parts):
+        return None
+    count = Fraction(1)
+    for amount, _ in parts:
+        count *= amount
+    return count, "count"
+
+
+def unit_price(product: "StoreProduct") -> tuple[Fraction, str] | None:
+    """Cents per base unit (per fl oz, per oz, or each), and which kind; None without a price or a clear size."""
+    size = parse_size(product.size) if product.size else None
+    price = product.best_price_cents
+    if size is None or price is None or size[0] <= 0:
+        return None
+    return Fraction(price) / size[0], size[1]
 
 
 @dataclass(frozen=True)
@@ -190,13 +276,22 @@ def best_matches(products: list[StoreProduct], item: str, limit: int = 3, cheape
     With cheapest=True (they asked for "the cheapest milk"), the lowest price wins among good matches."""
     words = [word for word in re.findall(r"[\w%']+", re.sub(r"\([^)]*\)", " ", item.lower())) if len(word) > 1]
 
+    # For "cheapest": compare price per fl oz / oz / item, in whichever kind most products are sold by.
+    units = {product.product_id: unit_price(product) for product in products} if cheapest else {}
+    kinds = [unit[1] for unit in units.values() if unit]
+    common_kind = max(set(kinds), key=kinds.count) if kinds else None
+
     def score(numbered: tuple[int, StoreProduct]) -> tuple:
         store_order, product = numbered
         text = f"{product.brand} {product.description}".lower()
         found = sum(1 for word in words if word in text)
         flavoured = any(flavour in text and flavour not in words for flavour in _FLAVOURS)
         price = product.best_price_cents
-        by_price = (price or 0) if cheapest else 0
-        return (-found, flavoured, product.out_of_stock, price is None, by_price, store_order)
+        by_price: tuple = ()
+        if cheapest:
+            unit = units.get(product.product_id)
+            comparable = unit is not None and unit[1] == common_kind
+            by_price = (not comparable, unit[0] if comparable else Fraction(price or 0))
+        return (-found, flavoured, product.out_of_stock, price is None, *by_price, store_order)
 
     return [product for _, product in sorted(enumerate(products), key=score)][:limit]

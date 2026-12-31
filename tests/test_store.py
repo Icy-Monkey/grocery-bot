@@ -192,3 +192,60 @@ def test_cheapest_picks_the_lowest_price_among_good_matches():
                 StoreProduct("4", "", "Darigold 2% Milk", "", "1/2 gal", 399, 249, None, None)]  # on sale: cheapest
     assert [p.product_id for p in best_matches(products, "milk", cheapest=True)] == ["4", "2", "1"]
     assert best_matches(products, "milk")[0].product_id == "1"  # without "cheapest": the store's order
+
+
+from fractions import Fraction  # noqa: E402
+
+from core.store import parse_size, unit_price  # noqa: E402
+
+
+@pytest.mark.parametrize("size, expected", [  # all real Kroger sizes
+    ("1 gal", (128, "volume")), ("1 gallon", (128, "volume")), ("1/2 gal", (64, "volume")), ("0.5 gal", (64, "volume")),
+    ("1 pt", (16, "volume")), ("64 fl oz", (64, "volume")), ("2.5 gallons", (320, "volume")),
+    ("2 l", (Fraction("67.628"), "volume")),
+    ("12 cans / 12 fl oz", (144, "volume")), ("12 ct / 12 fl oz", (144, "volume")), ("24 bottles / 16.9 fl oz", (Fraction("405.6"), "volume")),
+    ("1 lb", (16, "weight")), ("1.25 lb", (20, "weight")), ("2 lbr", (32, "weight")), ("14 onz", (14, "weight")),
+    ("7 3/4 oz", (Fraction(31, 4), "weight")), ("9 1/4 oz", (Fraction(37, 4), "weight")),
+    ("4 sticks / 16 oz", (16, "weight")), ("16 slices / 12 oz", (12, "weight")),
+    ("4 sticks / 16 oz / 2 pk", (32, "weight")), ("5.3 oz., 4 pack", (Fraction("21.2"), "weight")),
+    ("12 ct", (12, "count")), ("1 ea", (1, "count")), ("1 each", (1, "count")), ("12 rolls", (12, "count")),
+    # unclear: no unit price rather than a wrong one
+    ("14.06", None), ("8 - 14.9 fl oz", None), ("10 ct / 17.5 oz", None), ("4 ct / 5.3 oz", None),
+    ("3 ct / 1 lb", None), ("net wt 32 oz (2lbs)", None), ("", None), ("12 cans/12 fl oz", None),
+])
+def test_parse_size(size, expected):
+    assert parse_size(size) == expected
+
+
+def test_unit_price_uses_the_sale_price():
+    eggs = StoreProduct("1", "", "Eggs", "", "24 ct", 849, 600, None, None)
+    assert unit_price(eggs) == (Fraction(25), "count")
+    assert unit_price(StoreProduct("2", "", "Eggs", "", "24 ct", None, None, None, None)) is None
+    assert unit_price(StoreProduct("3", "", "Eggs", "", "", 499, None, None, None)) is None
+
+
+def test_cheapest_compares_per_ounce_not_per_package():
+    """Real QFC prices: the 16 oz bottle is the cheapest package but the dearest milk."""
+    products = [StoreProduct("pint", "", "Kroger 2% Milk 16 fl. oz. Bottle", "", "1 pt", 219, None, None, None),
+                StoreProduct("half", "", "Simple Truth Organic 2% Milk Half Gallon", "", "1/2 gal", 499, None, None, None),
+                StoreProduct("odd", "", "Mystery Milk", "", "14.06", 100, None, None, None)]  # unclear size: last
+    assert [p.product_id for p in best_matches(products, "milk", cheapest=True)] == ["half", "pint", "odd"]
+
+
+def test_cheapest_compares_the_most_common_kind():
+    """Eggs sold by count beat a carton of liquid egg whites sold by volume: they aren't comparable."""
+    products = [StoreProduct("whites", "", "Egg Whites", "", "16 fl oz", 299, None, None, None),
+                StoreProduct("12", "", "Large Eggs", "", "12 ct", 269, None, None, None),
+                StoreProduct("18", "", "Large Eggs", "", "18 ct", 399, None, None, None)]
+    assert [p.product_id for p in best_matches(products, "eggs", cheapest=True)] == ["18", "12", "whites"]
+
+
+@pytest.mark.parametrize("description, expected", [
+    ("Kroger 80/20 Ground Beef Packs 3 LB BIG DEAL!", "Kroger 80/20 Ground Beef Packs 3 LB"),
+    ("Simple Truth Chicken Breast BIG DEAL! (Limit 2 at sale price)", "Simple Truth Chicken Breast"),
+    ("Kroger Salted Butter Sticks BIG DEAL!", "Kroger Salted Butter Sticks"),
+    ("Big Deal Brand Pretzels", "Big Deal Brand Pretzels"),  # a brand, not the shouted shelf tag
+])
+def test_shelf_tags_are_dropped(description, expected):
+    product = product_from_json({"productId": "1", "description": description})
+    assert product.description == expected

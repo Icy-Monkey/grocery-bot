@@ -31,6 +31,7 @@ class FindResult:
     store: StoreLocation
     query: str
     products: list[StoreProduct]  # best matches first
+    cheapest: bool = False  # they asked for the cheapest: ranked by price per fl oz / lb / item
 
 
 class StoreService:
@@ -88,8 +89,9 @@ class StoreService:
         if len(query) > MAX_SEARCH_LENGTH:
             raise GroceryError(f"That's a long name. Try a shorter one (under {MAX_SEARCH_LENGTH} letters), like `oat milk`.")
         search = search_for(query)
-        products = self._require_catalog().search(search.term, store.location_id, limit=10)
-        return FindResult(store, query, best_matches(products, search.term, limit, cheapest=search.cheapest))
+        # "Cheapest" needs more to compare: the store's top 10 for "milk" skips its own cheap brand.
+        products = self._require_catalog().search(search.term, store.location_id, limit=50 if search.cheapest else 10)
+        return FindResult(store, query, best_matches(products, search.term, limit, cheapest=search.cheapest), search.cheapest)
 
     def _require_catalog(self) -> StoreCatalog:
         if self._catalog is None:
