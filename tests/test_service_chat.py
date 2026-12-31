@@ -11,6 +11,7 @@ from services.chat import (
     AnsweredThen,
     ConfirmPayback,
     NeedPrices,
+    NextToPay,
     PaybackRecorded,
     EXPIRES,
     BalancesShown,
@@ -497,3 +498,17 @@ def test_paying_someone_back_asks_then_records(chat, service, group):
 def test_paying_back_someone_unknown_explains(chat, group):
     problem = say(chat, group, "i paid zed back")
     assert isinstance(problem, Problem) and "zed" in problem.message.lower()
+
+
+# --- Small talk and unclear messages ---
+
+
+def test_lol_is_not_something_to_buy_when_the_ai_agrees(chat, group):
+    result = chat.handle(group, JACKSON_ACCOUNT, "Jackson", "asdfgh", reading=ai("unclear"))
+    assert result == Understood("not understood")
+
+
+def test_small_talk_and_whose_turn(chat, group):
+    assert say(chat, group, "who are you") == Understood("who", "Jackson")
+    assert say(chat, group, "tell me a joke") == Understood("joke", "Jackson")
+    assert say(chat, group, "who's paying this time?") == NextToPay(None)

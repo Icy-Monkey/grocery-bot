@@ -7,6 +7,7 @@ pulls the text out of the message and turns the result into a reply.
 """
 
 import asyncio
+import itertools
 import logging
 import re
 
@@ -37,6 +38,7 @@ from services.chat import (
     NeedAnswer,
     NeedItems,
     NeedPrices,
+    NextToPay,
     PaybackRecorded,
     PaymentRecorded,
     PriceSet,
@@ -203,8 +205,8 @@ def reply_text(result: ChatResult, me: str = "@Grocery Bot") -> str:
         return "Okay, I won't."
     if isinstance(result, NeedAnswer):
         return (
-            f"Sorry, I didn't catch that. For **{result.item_name}**, tell me the kind, the price or who shares it "
-            f"(like `Lactaid 2%, 4.99, everyone`), or say **skip**."
+            f"Sorry, I didn't catch that. For **{escape_markdown(result.item_name)}**, tell me the kind, the price or "
+            f"who shares it (like `{example_answer(result.item_name)}`), or say **skip**."
         )
     if isinstance(result, Problem):
         return result.message
@@ -226,6 +228,13 @@ def reply_text(result: ChatResult, me: str = "@Grocery Bot") -> str:
         if isinstance(result.result, PaybackResult):
             return formatting.paid_back(result.result, result.actor)
         return formatting.settled(result.result, result.actor)
+    if isinstance(result, NextToPay):
+        if result.person is None:
+            return "Everyone's square right now, so anyone can shop next!"
+        return (
+            f"**{formatting.name(result.person)}** owes the most right now ({format_cents(result.owes_cents)}), "
+            "so it makes sense for them to pay next. That evens things out."
+        )
     if isinstance(result, NeedItems):
         what = f"for {escape_markdown(result.topic)}" if result.topic else "on the list"
         return f"Sure! What do you need {what}? List them like `tortillas, ground beef, salsa`."
@@ -236,8 +245,47 @@ def reply_text(result: ChatResult, me: str = "@Grocery Bot") -> str:
             return f"Anytime, {result.name}!"
         if result.kind == "help":
             return help_text(me)
-        return "Sorry, I don't understand that one. " + help_text(me)
+        if result.kind in SMALL_TALK:
+            return SMALL_TALK[result.kind](result.name, me)
+        return (
+            "Sorry, I don't understand that one. I can add or remove items, set prices and who shares them, "
+            "show the list, and keep track of who owes whom. Say **help** for examples."
+        )
     raise AssertionError(f"Unhandled chat result: {result}")
+
+
+JOKE_LINES = [
+    "Why did the tomato blush? It saw the salad dressing. 🍅",
+    "What do you call a sad strawberry? A blueberry. 🫐",
+    "Why did the banana go to the doctor? It wasn't peeling well. 🍌",
+    "I told my roommate a joke about the grocery bill. They still owe me the punchline. 💸",
+    "Why don't eggs tell jokes? They'd crack each other up. 🥚",
+]
+JOKES = itertools.cycle(JOKE_LINES)  # a different one each time
+
+SMALL_TALK = {
+    "who": lambda name, me: (
+        f"I'm {me.lstrip('@')}! I keep your shared grocery list, split the costs to the cent and remember "
+        "who owes whom. Just @ me and tell me what you need."
+    ),
+    "how": lambda name, me: "Doing great, thanks for asking! Need anything from the store?",
+    "joke": lambda name, me: next(JOKES),
+    "laugh": lambda name, me: "😄 Anything I can add to the list?",
+    "bye": lambda name, me: f"See you, {name}! 👋",
+    "rude": lambda name, me: "Sorry about that! Tell me what went wrong and I'll try again, or say **help** for examples.",
+}
+
+# An example answer that fits the item: "Folgers, 8.99, just me" for coffee.
+EXAMPLE_KIND = {
+    "milk": "Lactaid 2%", "coffee": "Folgers", "bread": "whole wheat", "eggs": "large brown", "cheese": "cheddar",
+    "yogurt": "Greek", "chips": "Lay's", "cereal": "Cheerios", "rice": "jasmine", "pasta": "penne", "juice": "Tropicana",
+}
+
+
+def example_answer(item: str) -> str:
+    plain = re.sub(r"\s*\([^)]*\)$", "", item).lower()
+    kind = next((example for word, example in EXAMPLE_KIND.items() if word in plain.split()), "store brand")
+    return f"{kind}, 4.99, everyone"
 
 
 NO_STORE_YET = (
@@ -291,5 +339,5 @@ def _added(result: ItemsAdded, me: str) -> str:
         questions.append("How should we split it? (everyone, just me, me and Sam...)")
     if questions:
         lines += [f"• {question}" for question in questions]
-        lines.append("Reply here in one message, like `Lactaid 2%, 4.99, everyone`, or say **skip**.")
+        lines.append(f"Reply here in one message, like `{example_answer(summary.item.name)}`, or say **skip**.")
     return "\n".join(lines)

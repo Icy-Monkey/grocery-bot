@@ -29,9 +29,11 @@ from core.chat import (
     Rename,
     SetPrice,
     ShowBalances,
+    SmallTalk,
     ShowList,
     Thanks,
     VagueAdd,
+    WhoseTurn,
     intent_from_ai,
     clean_message,
     item_name_with_amount,
@@ -44,6 +46,7 @@ from core.chat import (
     yes_or_no,
 )
 from core.errors import GroceryError
+from core.balances import next_to_pay
 from core.models import Item, Person
 from core.splitting import item_shares
 from services.grocery import (
@@ -221,6 +224,12 @@ class PaybackRecorded:
 
 
 @dataclass(frozen=True)
+class NextToPay:
+    person: Person | None  # None: everyone's square
+    owes_cents: int = 0
+
+
+@dataclass(frozen=True)
 class Problem:
     message: str
 
@@ -229,6 +238,7 @@ ChatResult = (
     ItemsAdded | ItemUpdated | ItemsRemoved | PriceSet | SplitChanged | ListShown | BalancesShown | ConfirmPayment
     | PaymentRecorded | ConfirmGuess | ConfirmAddWithPrice | Joined | Declined | NeedAnswer | Understood | Problem
     | QuestionAnswered | NeedItems | ItemRenamed | NeedPrices | AnsweredThen | ConfirmPayback | PaybackRecorded
+    | NextToPay
 )
 
 
@@ -250,6 +260,10 @@ def _better_of(patterns: Intent | NotUnderstood, ai: Intent | None) -> Intent | 
     if isinstance(patterns, NotUnderstood) or type(ai) is type(patterns):
         return ai
     return patterns
+
+
+def _ai_says_unclear(reading: object) -> bool:
+    return isinstance(reading, dict) and reading.get("action") in ("unclear", "help")
 
 
 def _merge_adds(patterns: AddItems, ai: AddItems) -> AddItems:
@@ -366,6 +380,8 @@ class ChatService:
                 intent = read_add(clean_message(text)) or intent  # "tortillas, beef and salsa"
             if reading is not None and isinstance(intent, _AI_MAY_IMPROVE):
                 intent = _better_of(intent, intent_from_ai(reading, text))
+                if isinstance(intent, NotUnderstood) and _ai_says_unclear(reading):
+                    intent = NotUnderstood()  # "lol" isn't something to buy, and the AI agrees
             return self._do(key, display_name, intent)
         except GroceryError as error:
             return Problem(str(error))
@@ -384,6 +400,8 @@ class ChatService:
             return Understood("greeting", display_name)
         if isinstance(intent, Thanks):
             return Understood("thanks", display_name)
+        if isinstance(intent, SmallTalk):
+            return Understood(intent.kind, display_name)
         if isinstance(intent, Help):
             return Understood("help")
         if isinstance(intent, Join):
@@ -404,6 +422,10 @@ class ChatService:
             return ListShown(self._grocery.shopping_list(group_id))
         if isinstance(intent, ShowBalances):
             return BalancesShown(self._grocery.balances(group_id), actor)
+        if isinstance(intent, WhoseTurn):
+            report = self._grocery.balances(group_id)
+            turn = next_to_pay(report.balances)
+            return NextToPay(report.people[turn[0]], turn[1]) if turn else NextToPay(None)
         if isinstance(intent, RecordPayment):
             return self._payment(key, actor, confirmed)
         if isinstance(intent, PaidBack):

@@ -31,6 +31,18 @@ class AddItems:
 
 
 @dataclass(frozen=True)
+class SmallTalk:
+    """'who are you', 'how are you', 'tell me a joke', 'lol', 'bye'."""
+
+    kind: str
+
+
+@dataclass(frozen=True)
+class WhoseTurn:
+    """'who's paying this time?'"""
+
+
+@dataclass(frozen=True)
 class PaidBack:
     """'i paid sam back' (amount None: everything owed) or 'i venmoed sam $5'."""
 
@@ -115,7 +127,7 @@ class AskedQuestion:
 
 Intent = (
     AddItems | RemoveItems | SetPrice | ChangeSplit | ShowList | ShowBalances | RecordPayment | Join | Help
-    | Greeting | Thanks | AskedQuestion | VagueAdd | Rename | PaidBack
+    | Greeting | Thanks | AskedQuestion | VagueAdd | Rename | PaidBack | SmallTalk | WhoseTurn
 )
 
 
@@ -302,6 +314,11 @@ def understand(text: str) -> Intent | NotUnderstood:
     message = clean_message(text)
     if not message or _GREETING.match(message):
         return Greeting()
+    for kind, pattern in _SMALL_TALK.items():
+        if pattern.search(message):
+            return SmallTalk(kind)
+    if _WHOSE_TURN.search(message):
+        return WhoseTurn()
     if paid_back := _paid_back(message):
         return paid_back
     for pattern, intent in ((_THANKS, Thanks()), (_HELP, Help()), (_JOIN, Join()), (_PAID, RecordPayment())):
@@ -339,6 +356,20 @@ def understand(text: str) -> Intent | NotUnderstood:
     return NotUnderstood(_guess(message))
 
 
+_SMALL_TALK = {
+    "who": re.compile(r"^(?:who|what)\s+(?:are|r)\s+(?:you|u)\b|^what'?s\s+your\s+name|^are\s+(?:you|u)\s+(?:a\s+)?"
+                      r"(?:bot|human|real|robot|ai|person)\b", I),
+    "how": re.compile(r"^(?:how\s+(?:are|r)\s+(?:you|u)(?:\s+doing)?|how'?s\s+it\s+going|how\s+(?:you|u)\s+doing|hru|wyd)$", I),
+    "joke": re.compile(r"\bjokes?\b|make\s+me\s+laugh|say\s+something\s+funny", I),
+    "laugh": re.compile(r"^(?:lol|lmao|lmfao|haha+|hehe+|rofl|xd|😂|🤣)(?:\s*(?:lol|lmao|haha+|😂|🤣))*$", I),
+    "bye": re.compile(r"^(?:good\s*night|gn|night|bye|goodbye|see\s+ya|cya|later|ttyl)$", I),
+    "rude": re.compile(r"^(?:bad\s+bot|(?:you'?re|ur|you\s+are)\s+(?:dumb|stupid|useless|broken|bad))$", I),
+}
+_WHOSE_TURN = re.compile(
+    r"\bwho'?s\s+(?:paying|buying|shopping|going|turn)\b|\bwhose\s+turn\b"
+    r"|\bwho\s+(?:should|has\s+to|needs\s+to|is\s+gonna|is\s+going\s+to)\s+(?:pay|buy|shop|go)\b",
+    I,
+)
 _PERSON = r"(?:<@!?\d+>|@?[a-z][\w'.-]*)"
 _PAID_BACK = re.compile(
     rf"^(?:i|we)\s+(?:just\s+)?(?:paid|sent|gave|venmo'?d|venmoed|zelled|cash\s*apped|paid\s+back)\s+(?P<who>{_PERSON})"
