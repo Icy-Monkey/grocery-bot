@@ -79,11 +79,11 @@ def test_best_matches_prefer_the_brand_asked_for():
     assert best_matches(products, "Lactaid 2% milk")[0].brand == "Lactaid"
 
 
-def test_best_matches_take_the_cheapest_when_anything_goes():
+def test_best_matches_keep_the_stores_order_when_anything_goes():
     products = [product("Horizon Whole Milk", price=599), product("Kroger Whole Milk", price=349),
                 product("Organic Milk", price=449, sale=299)]
-    assert [p.description for p in best_matches(products, "milk")] == ["Organic Milk", "Kroger Whole Milk",
-                                                                       "Horizon Whole Milk"]
+    assert [p.description for p in best_matches(products, "milk")] == ["Horizon Whole Milk", "Kroger Whole Milk",
+                                                                       "Organic Milk"]
 
 
 def test_best_matches_skip_out_of_stock_when_possible():
@@ -118,5 +118,24 @@ def test_plain_milk_beats_chocolate_milk():
     products = [_milk("Kroger 1% Lowfat Chocolate Milk Half Gallon", 309),
                 _milk("Darigold Ultra-Pasteurized 1% Milk", 379),
                 _milk("QFC 1% Lowfat Milk Half Gallon", 289)]
-    assert [p.brand for p in best_matches(products, "1% milk")] == ["QFC", "Darigold", "Kroger"]
+    assert [p.brand for p in best_matches(products, "1% milk")] == ["Darigold", "QFC", "Kroger"]  # store order
     assert best_matches(products, "chocolate milk")[0].brand == "Kroger"  # unless you ask for it
+
+
+def test_store_order_beats_cheapest():
+    """Real QFC search for 'milk': the cheapest is a 16 oz bottle, which isn't what people mean."""
+    products = [StoreProduct("1", "", "Simple Truth Organic 2% Reduced Fat Milk", "Simple Truth", "1/2 gal", 499, None, None, None),
+                StoreProduct("2", "", "Kroger 2% Reduced Fat Milk 16 fl. oz. Bottle", "Kroger", "1 pt", 219, None, None, None)]
+    assert best_matches(products, "milk")[0].size == "1/2 gal"
+
+
+def test_a_price_beats_no_price():
+    products = [StoreProduct("1", "", "Large Eggs", "", "24 ct", None, None, None, None),
+                StoreProduct("2", "", "Large Eggs", "", "12 ct", 479, None, None, None)]
+    assert best_matches(products, "eggs")[0].size == "12 ct"
+
+
+def test_deli_slices_are_not_chicken_breast():
+    products = [StoreProduct("1", "", "Oscar Mayer Deli Fresh Rotisserie Seasoned Chicken Breast", "Oscar Mayer", "9 oz", 399, None, None, None),
+                StoreProduct("2", "", "Simple Truth Natural Boneless Skinless Chicken Breasts", "Simple Truth", "1 lb", 549, None, None, None)]
+    assert best_matches(products, "chicken breast")[0].product_id == "2"

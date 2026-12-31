@@ -131,21 +131,24 @@ def chain_word(text: str) -> str | None:
     return CHAINS.get(" ".join(text.lower().split()))
 
 
-# Words that make a product a different kind of thing: "1% milk" shouldn't pick chocolate milk.
-_FLAVOURS = {"chocolate", "strawberry", "vanilla", "banana", "coffee", "flavored", "flavoured", "caramel", "mocha"}
+# Words that make a product a different kind of thing: "1% milk" shouldn't pick chocolate milk,
+# and "chicken breast" shouldn't pick deli slices.
+_FLAVOURS = {"chocolate", "strawberry", "vanilla", "banana", "coffee", "flavored", "flavoured", "caramel", "mocha",
+             "deli", "lunchmeat"}
 
 
 def best_matches(products: list[StoreProduct], item: str, limit: int = 3) -> list[StoreProduct]:
     """The products most like what's on the list: all of the item's words in the description first,
-    then no flavour you didn't ask for, then in stock, then cheaper.
-    'Lactaid 2% milk' prefers Lactaid; 'milk' takes the cheapest plain milk."""
+    then no flavour you didn't ask for, then in stock, then with a price, then the store's own order.
+    'Lactaid 2% milk' prefers Lactaid. Not "cheapest first": that picks 16 oz bottles of milk and
+    90-second rice pouches, while the store's order puts the usual product first (checked on real searches)."""
     words = [word for word in re.findall(r"[\w%']+", re.sub(r"\([^)]*\)", " ", item.lower())) if len(word) > 1]
 
-    def score(product: StoreProduct) -> tuple:
+    def score(numbered: tuple[int, StoreProduct]) -> tuple:
+        store_order, product = numbered
         text = f"{product.brand} {product.description}".lower()
         found = sum(1 for word in words if word in text)
         flavoured = any(flavour in text and flavour not in words for flavour in _FLAVOURS)
-        price = product.best_price_cents
-        return (-found, flavoured, product.out_of_stock, price is None, price or 0)
+        return (-found, flavoured, product.out_of_stock, product.best_price_cents is None, store_order)
 
-    return sorted(products, key=score)[:limit]
+    return [product for _, product in sorted(enumerate(products), key=score)][:limit]

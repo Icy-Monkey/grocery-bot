@@ -429,3 +429,16 @@ def found(result: FindResult) -> str:
     lines = [f"🔎 **{query}** at {where}:"]
     lines += [f"{number}. {product_line(product)}" for number, product in enumerate(result.products, start=1)]
     return "\n".join(lines)
+
+
+def price_hints(results: Sequence[FindResult]) -> str:
+    """A nudge for items without a price: what the group's store charges for the best match."""
+    hits = [result for result in results if result.products]
+    if not hits:
+        return ""
+    where = escape_markdown(hits[0].store.short_name)
+    if len(hits) == 1:
+        return f"💡 At {where}: {product_line(hits[0].products[0])}"
+    lines = [f"💡 At {where}:"]
+    lines += [f"• {escape_markdown(hit.query)}: {product_line(hit.products[0])}" for hit in hits]
+    return "\n".join(lines)

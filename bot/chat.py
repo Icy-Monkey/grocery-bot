@@ -7,6 +7,7 @@ pulls the text out of the message and turns the result into a reply.
 """
 
 import asyncio
+from collections.abc import Sequence
 import itertools
 import logging
 import re
@@ -90,7 +91,8 @@ async def answer(
             reading = await _ask_model(reader, words, message.channel)
         result = chat.handle(group_id, message.author.id, message.author.display_name, words, reading)
         found, store_note = await _look_up(result, stores, group_id)
-        text = reply_text(result, f"@{me.display_name}", found=found, store_note=store_note)
+        hints = await _price_hints(result, stores, group_id)
+        text = reply_text(result, f"@{me.display_name}", found=found, store_note=store_note, hints=hints)
     except Exception:
         log.exception("Chat message failed")
         text = SORRY
@@ -122,6 +124,35 @@ async def _look_up(
         return await asyncio.to_thread(stores.find_at, shop, result.item_name), None
     except GroceryError as error:  # Kroger is down, the key stopped working...
         return None, str(error)
+
+
+MAX_HINTS = 5  # a long /add list shouldn't mean a long wait
+
+
+async def _price_hints(result: ChatResult, stores: StoreService | None, group_id: int) -> list[FindResult]:
+    """For items just added (or changed) without a price: the best match at the group's store, if one is picked."""
+    if isinstance(result, ItemsAdded):
+        names = [summary.item.name for summary in result.items if summary.item.price_cents is None]
+    elif isinstance(result, ItemUpdated) and result.changed and result.item.item.price_cents is None:
+        names = [result.item.item.name]
+    else:
+        return []
+    if not names or stores is None or not stores.connected:
+        return []
+    shop = stores.store_for(group_id)  # database: stays on this thread
+    if shop is None:
+        return []
+
+    async def look_up(name: str) -> FindResult | None:
+        try:
+            return await asyncio.to_thread(stores.find_at, shop, name, 1)
+        except GroceryError as error:  # a hint is extra: never let it spoil the reply
+            log.warning("Skipped the store price hint for %r: %s", name, error)
+            return None
+
+    # All at once, not one after another: 4 items take as long as 1.
+    found = await asyncio.gather(*(look_up(name) for name in names[:MAX_HINTS]))
+    return [result for result in found if result is not None]
 
 
 async def _ask_model(reader: OllamaReader, words: str, channel: discord.abc.Messageable) -> dict | None:
@@ -189,9 +220,21 @@ def help_text(me: str) -> str:
 
 
 def reply_text(
-    result: ChatResult, me: str = "@Grocery Bot", *, found: FindResult | None = None, store_note: str | None = None
+    result: ChatResult,
+    me: str = "@Grocery Bot",
+    *,
+    found: FindResult | None = None,
+    store_note: str | None = None,
+    hints: Sequence[FindResult] = (),
 ) -> str:
-    """Turn a chat result into the bot's reply. `found` is what the group's store has, for questions."""
+    """Turn a chat result into the bot's reply. `found` is what the group's store has, for questions;
+    `hints` are store prices for items that don't have one yet."""
+    text = _reply_text(result, me, found, store_note)
+    extra = formatting.price_hints(hints)
+    return f"{text}\n{extra}" if extra else text
+
+
+def _reply_text(result: ChatResult, me: str, found: FindResult | None, store_note: str | None) -> str:
     if isinstance(result, ItemsAdded):
         return _added(result, me)
     if isinstance(result, ItemUpdated):

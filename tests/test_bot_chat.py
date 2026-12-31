@@ -208,3 +208,45 @@ def test_store_questions_before_picking_a_store(room, storage):
 
 def test_store_questions_without_a_store_connection(room):
     assert "hasn't connected a store" in room.say(f"<@{BOT_ID}> do they have oat milk?")
+
+
+def _with_store(room, storage, catalog=None):
+    room.bot.stores = StoreService(storage, catalog or FakeCatalog())
+    room.bot.stores.choose_store(room.bot.service.group_for_server(SERVER_ID), U_VILLAGE)
+
+
+def test_adding_an_item_shows_the_store_price(room, storage):
+    _with_store(room, storage)
+    reply = room.say(f"<@{BOT_ID}> add 1% milk")
+    assert reply.splitlines()[-1] == (
+        "💡 At QFC - University Village: **QFC 1% Lowfat Milk Half Gallon** (1/2 gal): **$2.89** · Aisle 100"
+    )
+
+
+def test_adding_several_items_shows_one_hint_each(room, storage):
+    _with_store(room, storage)
+    reply = room.say(f"<@{BOT_ID}> add 1% milk, eggs")
+    assert "💡 At QFC - University Village:\n• 1% milk: **QFC 1% Lowfat Milk" in reply
+    assert "• eggs: **Simple Truth Natural Large Brown Eggs** (18 ct): **$6.00** on sale" in reply
+
+
+def test_no_hint_when_the_price_is_given(room, storage):
+    _with_store(room, storage)
+    assert "💡" not in room.say(f"<@{BOT_ID}> add milk for 3.49")
+
+
+def test_no_hint_without_a_store(room, storage):
+    room.bot.stores = StoreService(storage, FakeCatalog())  # connected, but no store picked
+    assert "💡" not in room.say(f"<@{BOT_ID}> add milk")
+
+
+def test_kroger_failing_never_spoils_adding(room, storage):
+    from core.errors import StoreError
+
+    class Down(FakeCatalog):
+        def search(self, term, location_id=None, limit=10):
+            raise StoreError("Couldn't search Kroger right now.")
+
+    _with_store(room, storage, Down())
+    reply = room.say(f"<@{BOT_ID}> add milk")
+    assert reply.startswith("Added **milk**") and "💡" not in reply and "Couldn't" not in reply
