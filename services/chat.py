@@ -8,6 +8,7 @@ so the rules and the money math are the same either way.
 Results are plain data; the bot layer turns them into messages.
 """
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -28,9 +29,13 @@ from core.chat import (
     ShowBalances,
     ShowList,
     Thanks,
+    VagueAdd,
     intent_from_ai,
+    clean_message,
+    item_name_with_amount,
     name_with_kind,
     question_topic,
+    read_add,
     read_details,
     refers_back,
     understand,
@@ -163,6 +168,13 @@ class QuestionAnswered:
 
 
 @dataclass(frozen=True)
+class NeedItems:
+    """'we need stuff for tacos': which items?"""
+
+    topic: str | None = None
+
+
+@dataclass(frozen=True)
 class Problem:
     message: str
 
@@ -170,7 +182,7 @@ class Problem:
 ChatResult = (
     ItemsAdded | ItemUpdated | ItemsRemoved | PriceSet | SplitChanged | ListShown | BalancesShown | ConfirmPayment
     | PaymentRecorded | ConfirmGuess | ConfirmAddWithPrice | Joined | Declined | NeedAnswer | Understood | Problem
-    | QuestionAnswered
+    | QuestionAnswered | NeedItems
 )
 
 
@@ -187,9 +199,33 @@ def _better_of(patterns: Intent | NotUnderstood, ai: Intent | None) -> Intent | 
     fix the details ('couple avocados' -> 'avocados') but not change what's being asked for."""
     if ai is None:
         return patterns
+    if isinstance(patterns, AddItems) and isinstance(ai, AddItems):
+        return _merge_adds(patterns, ai)
     if isinstance(patterns, NotUnderstood) or type(ai) is type(patterns):
         return ai
     return patterns
+
+
+def _merge_adds(patterns: AddItems, ai: AddItems) -> AddItems:
+    """The AI's item names ('avocados', not 'couple avocados'), but keep what the patterns found that the
+    AI left out: amounts ('eggs (dozen)'), a price or a split ('for sam and alex'), or a price per item."""
+    if patterns.prices:
+        return patterns
+    names = tuple(
+        next((p for p in patterns.names if _same_item(p, name)), name) for name in ai.names
+    )
+    price = ai.price_cents if ai.price_cents is not None else patterns.price_cents
+    return AddItems(names, price if len(names) == 1 else None, ai.split_text or patterns.split_text)
+
+
+def _same_item(pattern_name: str, ai_name: str) -> bool:
+    """'eggs (dozen)' and 'eggs' or 'dozen eggs' are the same item."""
+    ai = item_name_with_amount(ai_name) or ai_name
+    return _without_amount(pattern_name) in (_without_amount(ai), ai_name.casefold())
+
+
+def _without_amount(name: str) -> str:
+    return re.sub(r"\s*\([^)]*\)$", "", name).casefold()
 
 
 def _readable_answer(text: str) -> bool:
@@ -219,6 +255,11 @@ class _AskedAboutItem:
 
 
 @dataclass(frozen=True)
+class _AskedForItems:
+    asked_at: datetime
+
+
+@dataclass(frozen=True)
 class _AskedYesNo:
     action: Intent  # what to do if they say yes
     asked_at: datetime
@@ -234,7 +275,7 @@ class ChatService:
         self._grocery = grocery
         self._parse_split = parse_split  # the bot's parser: it knows Discord's <@123> mentions
         self._clock = clock
-        self._waiting: dict[tuple[int, int], _AskedAboutItem | _AskedYesNo] = {}
+        self._waiting: dict[tuple[int, int], _AskedAboutItem | _AskedYesNo | _AskedForItems] = {}
 
     def needs_reading(self, group_id: int, discord_user_id: int, text: str) -> bool:
         """True if an AI model's reading of this message could help, so it's worth asking one.
@@ -270,13 +311,15 @@ class ChatService:
                     if request is not None:
                         return self._do(key, display_name, request)
                 return self._answer_about_item(key, display_name, waiting, text)
+            if isinstance(waiting, _AskedForItems) and isinstance(intent, NotUnderstood):
+                intent = read_add(clean_message(text)) or intent  # "tortillas, beef and salsa"
             if reading is not None and isinstance(intent, _AI_MAY_IMPROVE):
                 intent = _better_of(intent, intent_from_ai(reading, text))
             return self._do(key, display_name, intent)
         except GroceryError as error:
             return Problem(str(error))
 
-    def _still_waiting(self, key: tuple[int, int]) -> _AskedAboutItem | _AskedYesNo | None:
+    def _still_waiting(self, key: tuple[int, int]) -> _AskedAboutItem | _AskedYesNo | _AskedForItems | None:
         waiting = self._waiting.get(key)
         if waiting is not None and self._clock() - waiting.asked_at > EXPIRES:
             return None
@@ -311,6 +354,9 @@ class ChatService:
             return self._payment(key, actor, confirmed)
         if isinstance(intent, AddItems):
             return self._add(key, actor, intent)
+        if isinstance(intent, VagueAdd):
+            self._waiting[key] = _AskedForItems(self._clock())
+            return NeedItems(intent.topic)
         if isinstance(intent, RemoveItems):
             return ItemsRemoved(tuple(self._grocery.remove_item(group_id, actor, name) for name in intent.names))
         if isinstance(intent, SetPrice):
@@ -325,6 +371,13 @@ class ChatService:
     def _add(self, key: tuple[int, int], actor: Person, intent: AddItems) -> ItemsAdded:
         group_id = key[0]
         split = self._parse_split(intent.split_text) if intent.split_text else SplitRequest()
+        if intent.prices:  # "eggs for 3.99 and milk for 4.50": each with its own price
+            items = [
+                item
+                for name, price in zip(intent.names, intent.prices)
+                for item in self._grocery.add_items(group_id, actor, (name,), price, split)
+            ]
+            return ItemsAdded(tuple(self._summary(group_id, item) for item in items))
         items = self._grocery.add_items(group_id, actor, intent.names, intent.price_cents, split)
         summaries = tuple(self._summary(group_id, item) for item in items)
         missing_price = intent.price_cents is None

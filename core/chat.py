@@ -27,6 +27,14 @@ class AddItems:
     names: tuple[str, ...]
     price_cents: int | None = None
     split_text: str | None = None  # None: they didn't say
+    prices: tuple[int | None, ...] | None = None  # one price per name: "eggs for 3.99 and milk for 4.50"
+
+
+@dataclass(frozen=True)
+class VagueAdd:
+    """'we need stuff for tacos': the bot asks which items."""
+
+    topic: str | None = None
 
 
 @dataclass(frozen=True)
@@ -91,7 +99,7 @@ class AskedQuestion:
 
 Intent = (
     AddItems | RemoveItems | SetPrice | ChangeSplit | ShowList | ShowBalances | RecordPayment | Join | Help
-    | Greeting | Thanks | AskedQuestion
+    | Greeting | Thanks | AskedQuestion | VagueAdd
 )
 
 
@@ -219,7 +227,8 @@ _LIST = re.compile(
     rf"^{_LIST_WORDS}$|^(?:show|see|view|display|check|read|give|send|pull\s+up|open)\b.*\b(?:list|cart|basket)\b"
     r"|^(?:what'?s|whats|what\s+is|what\s+are|what\s+all\s+is)\b.*\b(?:list|cart|basket|need(?:ed)?)\b"
     r"|^what\s+(?:do|should|else\s+do)\s+(?:we|i)\s+(?:need|have\s+to\s+(?:get|buy)|buy|get)\b"
-    r"|^what\s+we\s+need$|^(?:list|cart)\s+please$",
+    r"|^what\s+we\s+need$|^(?:list|cart)\s+please$"
+    r"|^what\s+(?:do|did)\s+(?:we|i)\s+(?:have|got)\b|^what(?:'s|\s+is)\s+on\s+(?:there|it)\b|^what\s+have\s+we\s+got\b",
     I,
 )
 _PAID = re.compile(
@@ -310,7 +319,8 @@ def understand(text: str) -> Intent | NotUnderstood:
 
 
 _STORE_TOPIC = re.compile(
-    r"\b(?:brands?|have|has|sell|sells|carry|carries|stock|stocked|cheaper|cheapest|expensive|aisle|where|stores?|"
+    r"\b(?:they|you|u|it)\s+(?:have|has|got)\b|\b(?:brands?|sell|sells|carry|carries|stock|stocked|cheaper|cheapest|"
+    r"expensive|aisle|where|stores?|"
     r"kroger|walmart|target|costco|aldi|trader\s+joe'?s|whole\s+foods|publix|safeway|heb|h-e-b|meijer|wegmans|"
     r"delivery|deliver|on\s+sale|sale|coupons?|deals?|options?|available)\b",
     I,
@@ -371,15 +381,64 @@ def _guess(message: str) -> Intent | None:
 # --- Pieces: items, prices, splits ---
 
 
-def read_add(rest: str) -> AddItems | None:
-    """'2 gallons of milk for $4.99 split with Sam' -> AddItems(...)."""
-    rest = re.sub(rf"\s+(?:to|in|into|on|onto|for)\s+{_LIST_WORDS}\b", " ", rest, flags=I)
+_VAGUE = re.compile(
+    r"^(?:some\s+)?(?:stuff|things|ingredients|supplies|groceries|food|everything|something|what\s+we\s+need)"
+    r"(?:\s+(?:for|to\s+make|to\s+cook)\s+(?P<topic>.+))?$",
+    I,
+)
+
+
+def read_add(rest: str) -> AddItems | VagueAdd | None:
+    """'2 gallons of milk for $4.99 split with Sam' -> AddItems(('milk (2 gallons)',), 499, 'me, Sam')."""
+    rest = re.sub(rf"\s+(?:to|in|into|on|onto|for)\s+(?:{_LIST_WORDS}|there|it)\b", " ", rest, flags=I)
     rest, split_text = extract_split(rest)
+    if vague := _VAGUE.match(rest.strip(" ,.")):
+        return VagueAdd(_tidy_name(vague.group("topic")) if vague.group("topic") else None)
+    parts = _item_parts(rest)
+    priced = [extract_price(" " + part) for part in parts]
+    if len(parts) > 1 and sum(price is not None for _, price in priced) >= 2:  # a price for each
+        pairs = [(name, price) for text, price in priced if (name := item_name_with_amount(text))]
+        if not pairs:
+            return None
+        return AddItems(tuple(name for name, _ in pairs), None, split_text, tuple(price for _, price in pairs))
     rest, price_cents = extract_price(rest)
-    names = split_item_names(rest)
+    names = [name for part in _item_parts(rest) if (name := item_name_with_amount(part))]
     if not names:
         return None
     return AddItems(tuple(names), price_cents, split_text)
+
+
+_AMOUNT = r"(?:\d+(?:\.\d+)?|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half\s+a)"
+_CONTAINER = (r"(?:gallons?|gal|lbs?|pounds?|oz|ounces?|bags?|box(?:es)?|bottles?|cans?|cartons?|jars?|loaf|loaves|packs?|"
+              r"packages?|bunch(?:es)?|cases?|heads?|dozen|liters?|kg|blocks?|tubs?|containers?|rolls?|sticks?|pints?|quarts?)")
+
+
+def item_name_with_amount(text: str) -> str | None:
+    """Keep how much in the name: 'a dozen eggs' -> 'eggs (dozen)', '2 gallons of milk' -> 'milk (2 gallons)',
+    'bananas x6' -> 'bananas (6)'. Plain names are tidied: 'some of the milk' -> 'milk'."""
+    text = re.sub(r"^(?:some|the|more|another|also|our|my)\s+", "", " ".join(text.split()).strip(" .,;:!?\"'"), flags=I)
+    name = amount = None
+    if match := re.match(rf"^(?P<q>{_AMOUNT}\s+)?(?P<unit>{_CONTAINER})\s+(?:of\s+)?(?P<name>.+)$", text, I):
+        count = (match.group("q") or "").strip().lower()
+        unit = match.group("unit")
+        if unit.lower() == "dozen" and count in ("", "a", "an", "one", "1"):
+            amount = "dozen"
+        elif count.startswith("half"):
+            amount = f"half {unit}"
+        else:
+            number = count if count[:1].isdigit() else number_from_words(count) if count else 1
+            amount = f"{number} {unit}"
+        name = match.group("name")
+    elif match := re.match(r"^(?P<q>\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?P<name>[a-z].*)$", text, I):
+        amount, name = (match.group("q") if match.group("q").isdigit() else str(number_from_words(match.group("q")))), match.group("name")
+    elif match := re.match(r"^(?P<name>.+?)\s*[x×]\s*(?P<q>\d+)$", text, I):
+        amount, name = match.group("q"), match.group("name")
+    else:
+        name = text
+    name = _tidy_name(name)
+    if not name or re.fullmatch(r"(?:it|that|this|them|those|stuff|something|things?|some)", name, I):
+        return None
+    return f"{name} ({amount})" if amount else name
 
 
 def extract_split(text: str) -> tuple[str, str | None]:
@@ -395,16 +454,23 @@ def extract_split(text: str) -> tuple[str, str | None]:
          r"|[\s,]+(?:just\s+|only\s+)?for\s+me$", lambda m: "me"),
         (rf"[\s,]+for\s+{_EVERYONE}$", lambda m: "everyone"),
         (r"[\s,]+for\s+me\s*(?:and|&|,)\s*(?P<who>.+)$", lambda m: people_text(m.group("who"), with_me=True)),
+        (r"[\s,]+(?:for|between)\s+(?P<who>[a-z][\w'-]*(?:\s*(?:,|and|&)\s*[a-z][\w'-]*)+)$",
+         lambda m: None if _is_compound(m.group("who")) else people_text(m.group("who"))),
     )
     for pattern, make in patterns:
         match = re.search(pattern, text, I)
-        if match and _looks_like_people(split := make(match)):
+        if match and (split := make(match)) and _looks_like_people(split):
             return text[: match.start()], split
     return text, None
 
 
 _NOT_A_NAME = re.compile(r"\b(?:the|a|an|they|them|do|does|have|has|is|are|it|that|this|what|which|if|when|guy|girl|"
                          r"person|people|store|one|percent|brand)\b", I)
+
+
+def _is_compound(text: str) -> bool:
+    """'mac and cheese' is one grocery item, not two people."""
+    return " ".join(text.lower().split()) in _COMPOUNDS
 
 
 def _looks_like_people(split: str) -> bool:
@@ -451,15 +517,20 @@ def _price(text: str) -> int:
     return parse_cents(text)
 
 
-def split_item_names(text: str) -> list[str]:
-    """'milk, eggs and mac and cheese' -> ['milk', 'eggs', 'mac and cheese']."""
+def _item_parts(text: str) -> list[str]:
+    """'milk, eggs and mac and cheese' -> ['milk', 'eggs', 'mac and cheese'] (not tidied yet)."""
     protected = text
     for compound in _COMPOUNDS:
         protected = re.sub(re.escape(compound), compound.replace(" and ", " \x00 "), protected, flags=I)
     parts = re.split(r"\s*(?:,|&|\+|\bplus\b|\band\s+also\b|\band\b|\balso\b)\s*", protected, flags=I)
+    return [part.replace(" \x00 ", " and ") for part in parts if part.strip()]
+
+
+def split_item_names(text: str) -> list[str]:
+    """'milk, eggs and mac and cheese' -> ['milk', 'eggs', 'mac and cheese']."""
     names = []
-    for part in parts:
-        name = _tidy_name(part.replace(" \x00 ", " and "))
+    for part in _item_parts(text):
+        name = _tidy_name(part)
         if name and not re.fullmatch(r"(?:it|that|this|them|those|stuff|something|things?|some)", name, I):
             names.append(name)
     return names
@@ -471,8 +542,8 @@ def _tidy_name(text: str) -> str:
     previous = None
     while previous != name:
         previous = name
-        name = re.sub(r"^(?:some|a|an|the|more|another|also|our|my|that|those|these|a\s+few|a\s+couple(?:\s+of)?|"
-                      r"some\s+more|more\s+of\s+the|any)\s+", "", name, flags=I)
+        name = re.sub(r"^(?:a\s+couple(?:\s+of)?|a\s+few|a\s+bunch\s+of|a\s+lot\s+of|some\s+more|more\s+of\s+the|"
+                      r"some|a|an|the|more|another|also|our|my|that|those|these|any)\s+", "", name, flags=I)
         name = re.sub(r"\s+(?:too|as\s+well|also|again)$", "", name, flags=I)
     return name
 

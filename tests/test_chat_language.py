@@ -8,6 +8,7 @@ change the patterns in core/chat.py until it passes.
 import pytest
 
 from core.chat import (
+    VagueAdd,
     AddItems,
     ChangeSplit,
     Details,
@@ -56,7 +57,7 @@ def test_politeness_and_filler_are_ignored(text, cleaned):
     ("running low on dish soap", ("dish soap",)),
     ("i need some bananas", ("bananas",)),
     ("grab some more apples too", ("apples",)),
-    ("pick up 2 gallons of milk", ("2 gallons of milk",)),
+    ("pick up 2 gallons of milk", ("milk (2 gallons)",)),
     ("add Lactaid 2% milk", ("Lactaid 2% milk",)),
     ("buy chips + salsa", ("chips", "salsa")),
 ])
@@ -87,7 +88,7 @@ def test_adding_with_a_price(text, price):
 
 def test_a_size_stays_in_the_name():
     assert understand("add 2% milk for $3.49").names == ("2% milk",)
-    assert understand("add 12 oz coffee").names == ("12 oz coffee",)
+    assert understand("add 12 oz coffee").names == ("coffee (12 oz)",)
 
 
 @pytest.mark.parametrize("text, split", [
@@ -116,7 +117,7 @@ def test_adding_with_a_split(text, split):
 
 def test_everything_at_once():
     assert understand("hey can you add 2 gallons of milk to the list for $7.50 split with Sam please") == AddItems(
-        ("2 gallons of milk",), 750, "me, Sam"
+        ("milk (2 gallons)",), 750, "me, Sam"
     )
 
 
@@ -277,3 +278,19 @@ def test_number_words_become_digits(text, cleaned):
 def test_brand_words_join_the_name():
     assert name_with_kind("milk", "Lactaid 2%") == "Lactaid 2% milk"
     assert name_with_kind("milk", "Lactaid whole milk") == "Lactaid whole milk"
+
+
+@pytest.mark.parametrize("text, intent", [
+    ("add a dozen eggs", AddItems(("eggs (dozen)",))),
+    ("add bananas x6", AddItems(("bananas (6)",))),
+    ("add 6 bananas", AddItems(("bananas (6)",))),
+    ("add a bag of chips", AddItems(("chips (1 bag)",))),
+    ("grab some oranges and a couple avocados", AddItems(("oranges", "avocados"))),
+    ("add eggs for 3.99 and milk for 4.50", AddItems(("eggs", "milk"), None, None, (399, 450))),
+    ("put chips on there for sam and alex", AddItems(("chips",), None, "sam, alex")),
+    ("add pasta for mac and cheese", AddItems(("pasta for mac and cheese",))),  # a dish, not two people
+    ("we need stuff for tacos", VagueAdd("tacos")),
+    ("add some groceries", VagueAdd()),
+])
+def test_adding_with_amounts_prices_and_people(text, intent):
+    assert understand(text) == intent

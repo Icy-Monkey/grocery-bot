@@ -21,6 +21,7 @@ from services.chat import (
     Joined,
     ListShown,
     NeedAnswer,
+    NeedItems,
     PaymentRecorded,
     PriceSet,
     Problem,
@@ -393,3 +394,41 @@ def test_questions_as_new_messages(chat, service, group):
 def test_ai_cannot_turn_a_store_question_into_balances(chat, service, group):
     result = chat.handle(group, JACKSON_ACCOUNT, "Jackson", "is it cheaper at walmart", reading=ai("show_balances"))
     assert isinstance(result, QuestionAnswered)
+
+
+# --- Adding ---
+
+
+def test_a_price_for_each_item(chat, service, group):
+    result = say(chat, group, "add eggs for 3.99 and milk for 4.50")
+    assert isinstance(result, ItemsAdded) and not result.ask_price
+    assert {item.name: item.price_cents for item in open_items(service, group)} == {"eggs": 399, "milk": 450}
+
+
+def test_stuff_for_tacos_asks_which_items(chat, service, group):
+    assert say(chat, group, "we need stuff for tacos") == NeedItems("tacos")
+    assert open_items(service, group) == ()
+    say(chat, group, "tortillas, ground beef and salsa")
+    assert [item.name for item in open_items(service, group)] == ["tortillas", "ground beef", "salsa"]
+
+
+def test_the_ai_keeps_the_amount_and_split_the_patterns_found(chat, service, group):
+    chat.handle(group, JACKSON_ACCOUNT, "Jackson", "add a dozen eggs", reading=ai("add", ["eggs"]))
+    chat.handle(group, JACKSON_ACCOUNT, "Jackson", "skip")
+    chat.handle(group, JACKSON_ACCOUNT, "Jackson", "put chips on there for sam and alex", reading=ai("add", ["chips"]))
+    eggs, chips = open_items(service, group)
+    assert eggs.name == "eggs (dozen)" and len(chips.split_among) == 2
+
+
+def test_the_ai_cannot_drop_a_price_the_patterns_found(chat, service, group):
+    chat.handle(group, JACKSON_ACCOUNT, "Jackson", "add eggs for 3 split evenly", reading=ai("add", ["eggs"]))
+    assert open_items(service, group)[0].price_cents == 300
+
+
+def test_the_ai_writing_dozen_eggs_keeps_eggs_dozen(chat, service, group):
+    chat.handle(group, JACKSON_ACCOUNT, "Jackson", "add a dozen eggs", reading=ai("add", ["dozen eggs"]))
+    assert open_items(service, group)[0].name == "eggs (dozen)"
+
+
+def test_what_do_we_have_so_far_shows_the_list(chat, group):
+    assert isinstance(say(chat, group, "what do we have so far"), ListShown)

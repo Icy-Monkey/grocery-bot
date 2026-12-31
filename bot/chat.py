@@ -32,6 +32,7 @@ from services.chat import (
     Joined,
     ListShown,
     NeedAnswer,
+    NeedItems,
     PaymentRecorded,
     PriceSet,
     Problem,
@@ -199,6 +200,9 @@ def reply_text(result: ChatResult, me: str = "@Grocery Bot") -> str:
         return result.message
     if isinstance(result, QuestionAnswered):
         return _question_reply(result)
+    if isinstance(result, NeedItems):
+        what = f"for {escape_markdown(result.topic)}" if result.topic else "on the list"
+        return f"Sure! What do you need {what}? List them like `tortillas, ground beef, salsa`."
     if isinstance(result, Understood):
         if result.kind == "greeting":
             return f"Hi {result.name}! What do you need? Try `{me} add milk` or `{me} what's on the list?`"
@@ -252,7 +256,8 @@ def _added(result: ItemsAdded, me: str) -> str:
     lines = [f"Added {summary_line(summary)}"]
     questions = []
     if result.ask_kind:
-        questions.append(f"Which brand or kind of {item_name(summary.item)} would you like?")
+        plain = re.sub(r"\s*\([^)]*\)$", "", summary.item.name)  # "milk", not "milk (2 gallons)"
+        questions.append(f"Which brand or kind of {escape_markdown(plain)} would you like?")
     if result.ask_price:
         last = f" Last time it was {format_cents(summary.last_price)}: say **same** to reuse it." if summary.last_price else ""
         questions.append(f"How much is it?{last}")
