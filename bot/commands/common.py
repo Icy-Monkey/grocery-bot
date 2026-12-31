@@ -26,7 +26,7 @@ def group_id(service: GroceryService, interaction: discord.Interaction) -> int:
 def group_and_member(service: GroceryService, interaction: discord.Interaction) -> tuple[int, Person]:
     """The group for this server and the person running the command (who must have joined)."""
     group = group_id(service, interaction)
-    return group, service.require_member(group, interaction.user.id)
+    return group, service.require_member(group, interaction.user.id, interaction.user.display_name)
 
 
 def people_by_id(service: GroceryService, group: int) -> dict[int, Person]:

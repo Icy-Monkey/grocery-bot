@@ -103,3 +103,15 @@ owe Sam **$3.34**, Alex owes Sam **$3.33**.
 - A name or item with Markdown, like `**bold**` or `_x_`, shows literally, not formatted.
 - `/join-as name:@everyone` → refused (special word). Nobody gets pinged by anything.
 - A very long list (25+ items) → `/list` still sends (trimmed at 2000 characters).
+
+## 9. Version 1.1 (branch `next/v1.1` only)
+
+| # | Do | Expect |
+|---|---|---|
+| 9.1 | Start the bot twice | `Backed up the database to backups/grocery-....db` each time (not on the very first start, when there's no database yet) |
+| 9.2 | `/balance` while you owe someone | Ends with `You: you owe $X.` |
+| 9.3 | `/history` after two `/paid`s | Two lines, newest first, each with "still owed" or "all paid back" |
+| 9.4 | `/leave` while owing | Private: `You still owe or are owed money. Settle up first...` |
+| 9.5 | Settle up, then `/leave` | `Sam left the group...`, and you're removed from open items |
+| 9.6 | `/join` again | Welcome back, added to open "everyone" items |
+| 9.7 | Restore a backup: stop the bot, copy a file from `backups/` over `grocery.db`, start | The data from that backup is back |

@@ -13,8 +13,8 @@ def register(tree: app_commands.CommandTree, service: GroceryService) -> None:
     @tree.command(name="balance", description="Show who owes whom across all trips")
     @app_commands.guild_only()
     async def balance(interaction: discord.Interaction) -> None:
-        group, _ = group_and_member(service, interaction)
-        await send(interaction, formatting.balances(service.balances(group)))
+        group, actor = group_and_member(service, interaction)
+        await send(interaction, formatting.balances(service.balances(group), viewer=actor))
 
     @tree.command(name="settle", description="Mark everything between you and someone as paid back")
     @app_commands.guild_only()

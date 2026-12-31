@@ -2,7 +2,17 @@
 
 All notable changes to this project, newest first.
 
-## [Unreleased]
+## [Unreleased: v1.1] (branch `next/v1.1`)
+
+### Added
+- `/leave`: leave the group once settled up; `/join` brings you back. Uses
+  migration 002 (`people.left_at`). Past trips still show your name.
+- `/history`: recent trips and what's still owed for each.
+- `/balance` ends with your own totals ("you owe $X and you're owed $Y").
+- Automatic database backups every time the bot starts (`BACKUP_DIR`,
+  `BACKUP_KEEP`).
+
+## [Unreleased: v1.0]
 
 Version 1 is feature-complete. It becomes v1.0 after every command has been
 checked by hand in Discord (spec section 12).

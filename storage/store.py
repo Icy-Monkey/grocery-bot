@@ -58,27 +58,52 @@ class Storage:
             )
         return Person(id=cursor.lastrowid, display_name=display_name, discord_user_id=discord_user_id)
 
-    def find_person_by_discord_id(self, group_id: int, discord_user_id: int) -> Person | None:
+    def find_person_by_discord_id(
+        self, group_id: int, discord_user_id: int, include_left: bool = False
+    ) -> Person | None:
         row = self._connection.execute(
-            "SELECT * FROM people WHERE group_id = ? AND discord_user_id = ?",
+            "SELECT * FROM people WHERE group_id = ? AND discord_user_id = ?"
+            + ("" if include_left else " AND left_at IS NULL"),
             (group_id, discord_user_id),
         ).fetchone()
         return _to_person(row) if row else None
 
     def find_person_by_name(self, group_id: int, display_name: str) -> Person | None:
-        """Find someone by name, ignoring upper/lower case."""
+        """Find a current member by name, ignoring upper/lower case."""
         row = self._connection.execute(
-            "SELECT * FROM people WHERE group_id = ? AND display_name = ? COLLATE NOCASE",
+            "SELECT * FROM people WHERE group_id = ? AND display_name = ? COLLATE NOCASE"
+            " AND left_at IS NULL",
             (group_id, display_name),
         ).fetchone()
         return _to_person(row) if row else None
 
-    def list_people(self, group_id: int) -> list[Person]:
-        """Everyone in the group, in the order they joined."""
+    def list_people(self, group_id: int, include_left: bool = False) -> list[Person]:
+        """Current members (or everyone who was ever a member), in the order they joined."""
         rows = self._connection.execute(
-            "SELECT * FROM people WHERE group_id = ? ORDER BY id", (group_id,)
+            "SELECT * FROM people WHERE group_id = ?"
+            + ("" if include_left else " AND left_at IS NULL")
+            + " ORDER BY id",
+            (group_id,),
         ).fetchall()
         return [_to_person(row) for row in rows]
+
+    def mark_left(self, person_id: int) -> None:
+        """Record that someone left. Their row stays for past trips and debts."""
+        with self._connection:
+            self._connection.execute(
+                "UPDATE people SET left_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
+                (person_id,),
+            )
+
+    def rejoin(self, person_id: int, display_name: str) -> Person:
+        """Bring back someone who left, with their current name."""
+        with self._connection:
+            self._connection.execute(
+                "UPDATE people SET left_at = NULL, display_name = ? WHERE id = ?",
+                (display_name, person_id),
+            )
+        row = self._connection.execute("SELECT * FROM people WHERE id = ?", (person_id,)).fetchone()
+        return _to_person(row)
 
     # --- Items ---
 
@@ -92,18 +117,38 @@ class Storage:
         split_among: Sequence[int],
     ) -> Item:
         """Put an item on the list, split among the given people."""
+        return self.add_items(group_id, [name], price_cents, split_type, added_by, split_among)[0]
+
+    def add_items(
+        self,
+        group_id: int,
+        names: Sequence[str],
+        price_cents: int | None,
+        split_type: SplitType,
+        added_by: int,
+        split_among: Sequence[int],
+    ) -> list[Item]:
+        """Put several items on the list in one transaction: all are added, or none."""
+        item_ids = []
         with self._connection:
-            cursor = self._connection.execute(
-                "INSERT INTO items (group_id, name, price_cents, split_type, added_by)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (group_id, name, price_cents, split_type.value, added_by),
+            for name in names:
+                cursor = self._connection.execute(
+                    "INSERT INTO items (group_id, name, price_cents, split_type, added_by)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (group_id, name, price_cents, split_type.value, added_by),
+                )
+                item_ids.append(cursor.lastrowid)
+                self._connection.executemany(
+                    "INSERT INTO item_splits (item_id, person_id) VALUES (?, ?)",
+                    [(cursor.lastrowid, person_id) for person_id in split_among],
+                )
+        return [self.get_item(item_id) for item_id in item_ids]
+
+    def rename_person(self, person_id: int, display_name: str) -> None:
+        with self._connection:
+            self._connection.execute(
+                "UPDATE people SET display_name = ? WHERE id = ?", (display_name, person_id)
             )
-            item_id = cursor.lastrowid
-            self._connection.executemany(
-                "INSERT INTO item_splits (item_id, person_id) VALUES (?, ?)",
-                [(item_id, person_id) for person_id in split_among],
-            )
-        return self.get_item(item_id)
 
     def get_item(self, item_id: int) -> Item | None:
         items = self._load_items("items.id = ?", (item_id,))
@@ -210,6 +255,13 @@ class Storage:
         ).fetchone()
         return self.get_trip(row["id"]) if row else None
 
+    def recent_trips(self, group_id: int, limit: int) -> list[Trip]:
+        """The group's latest trips, newest first."""
+        rows = self._connection.execute(
+            "SELECT id FROM trips WHERE group_id = ? ORDER BY id DESC LIMIT ?", (group_id, limit)
+        ).fetchall()
+        return [self.get_trip(row["id"]) for row in rows]
+
     def delete_trip(self, trip_id: int) -> None:
         """Undo a purchase: put its items back on the list and delete its debts."""
         with self._connection:
@@ -295,4 +347,5 @@ def _to_person(row: sqlite3.Row) -> Person:
         id=row["id"],
         display_name=row["display_name"],
         discord_user_id=row["discord_user_id"],
+        has_left=row["left_at"] is not None,
     )

@@ -29,6 +29,8 @@ def test_load_settings_uses_defaults_for_optional_values(tmp_path):
     assert settings.discord_token == "abc"
     assert settings.database_path == "grocery.db"
     assert settings.enable_test_commands is False
+    assert settings.backup_dir == "backups"
+    assert settings.backup_keep == 10
 
 
 def test_load_settings_rejects_missing_token(tmp_path):
@@ -59,4 +61,21 @@ def test_bad_switch_value_names_the_setting(tmp_path):
     env_file.write_text("DISCORD_TOKEN=abc\nENABLE_TEST_COMMANDS=yes\n")
 
     with pytest.raises(ValueError, match="ENABLE_TEST_COMMANDS in .env must be true or false"):
+        load_settings(env_file)
+
+
+def test_backup_settings(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("DISCORD_TOKEN=abc\nBACKUP_DIR=old-copies\nBACKUP_KEEP=0\n")
+
+    settings = load_settings(env_file)
+
+    assert (settings.backup_dir, settings.backup_keep) == ("old-copies", 0)
+
+
+def test_bad_backup_count_names_the_setting(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("DISCORD_TOKEN=abc\nBACKUP_KEEP=-1\n")
+
+    with pytest.raises(ValueError, match="BACKUP_KEEP in .env must be a whole number"):
         load_settings(env_file)

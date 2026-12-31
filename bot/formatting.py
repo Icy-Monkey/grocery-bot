@@ -5,9 +5,18 @@ from collections.abc import Mapping, Sequence
 
 from discord.utils import escape_markdown
 
+from core.balances import PersonTotals, outstanding_cents, totals_for
 from core.models import Item, Person, SplitType
 from core.money import format_cents
-from services.grocery import BalanceReport, JoinResult, SettleResult, ShoppingList, TripReport
+from services.grocery import (
+    BalanceReport,
+    HistoryReport,
+    JoinResult,
+    LeaveResult,
+    SettleResult,
+    ShoppingList,
+    TripReport,
+)
 
 MAX_MESSAGE_LENGTH = 2000  # Discord's limit for one message
 
@@ -158,7 +167,7 @@ def undone(report: TripReport) -> str:
     )
 
 
-def balances(report: BalanceReport) -> str:
+def balances(report: BalanceReport, viewer: Person | None = None) -> str:
     if not report.balances:
         return "✅ Everyone's square. Nobody owes anything."
     lines = ["💰 **Who owes whom**"]
@@ -167,8 +176,19 @@ def balances(report: BalanceReport) -> str:
         f"{_person(report.people, balance.creditor_id)} **{format_cents(balance.amount_cents)}**"
         for balance in report.balances
     ]
+    if viewer is not None:
+        lines.append(_your_totals(totals_for(report.balances, viewer.id)))
     lines.append("After paying someone back, run `/settle` with their name.")
     return "\n".join(lines)
+
+
+def _your_totals(totals: PersonTotals) -> str:
+    parts = []
+    if totals.owes_cents:
+        parts.append(f"you owe **{format_cents(totals.owes_cents)}**")
+    if totals.owed_cents:
+        parts.append(f"you're owed **{format_cents(totals.owed_cents)}**")
+    return "**You:** " + (" and ".join(parts) if parts else "you're square") + "."
 
 
 def settled(result: SettleResult, actor: Person) -> str:
@@ -198,3 +218,30 @@ def help_text(commands: Sequence[tuple[str, str]]) -> str:
         "In `split`, use `me`, `everyone`, or names (`split:Sam, Alex`)."
     )
     return "\n".join(lines)
+
+
+def history(report: HistoryReport) -> str:
+    lines = ["📜 **Recent trips** (newest first)"]
+    for trip in report.trips:
+        count = len(trip.items)
+        if not trip.debts:
+            status = "nobody owed anything"
+        elif (unpaid := outstanding_cents(trip.debts)) == 0:
+            status = "all paid back ✅"
+        else:
+            status = f"{format_cents(unpaid)} still owed"
+        lines.append(
+            f"`{trip.created_at[:10]}` {_person(report.people, trip.paid_by)} paid "
+            f"**{format_cents(trip.total_cents)}** · {count} item{'s' if count != 1 else ''} · {status}"
+        )
+    lines.append("The latest trip in detail: `/trip`")
+    return "\n".join(lines)
+
+
+def left(result: LeaveResult) -> str:
+    who = name(result.person)
+    text = f"👋 {who} left the group. Past trips still show their name."
+    if result.removed_from:
+        item_names = ", ".join(f"**{item_name(item)}**" for item in result.removed_from)
+        text += f" They're no longer part of the split for: {item_names}."
+    return text + " They can come back any time with `/join`."

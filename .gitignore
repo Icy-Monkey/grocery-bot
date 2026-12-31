@@ -9,8 +9,9 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# The real database file stays on this computer only
+# The real database file and its backups stay on this computer only
 *.db
+backups/
 
 # macOS folder-view settings
 .DS_Store

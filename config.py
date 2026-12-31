@@ -15,6 +15,8 @@ class Settings:
     discord_token: str
     database_path: str
     enable_test_commands: bool
+    backup_dir: str = "backups"
+    backup_keep: int = 10  # 0 turns backups off
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -57,6 +59,8 @@ def load_settings(env_path: Path = Path(".env")) -> Settings:
         enable_test_commands=_parse_bool(
             "ENABLE_TEST_COMMANDS", values.get("ENABLE_TEST_COMMANDS", "false")
         ),
+        backup_dir=values.get("BACKUP_DIR", "backups"),
+        backup_keep=_parse_count("BACKUP_KEEP", values.get("BACKUP_KEEP", "10")),
     )
 
 
@@ -75,3 +79,10 @@ def _parse_bool(setting: str, value: str) -> bool:
     if lowered == "false":
         return False
     raise ValueError(f"{setting} in .env must be true or false, not {value!r}.")
+
+
+def _parse_count(setting: str, value: str) -> int:
+    """Turn a whole number like '10' into an int. Reject negatives and anything else."""
+    if not value.isdigit():
+        raise ValueError(f"{setting} in .env must be a whole number like 10, not {value!r}.")
+    return int(value)

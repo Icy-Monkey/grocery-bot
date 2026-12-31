@@ -55,4 +55,4 @@ class GroceryBot(discord.Client):
 
     async def on_ready(self) -> None:
         """Runs when the bot is connected and ready."""
-        print(f"Logged in as {self.user}. Try /ping in your server.")
+        log.info("Logged in as %s. Try /ping in your server.", self.user)
