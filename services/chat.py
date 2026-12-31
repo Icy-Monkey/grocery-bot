@@ -26,6 +26,7 @@ from core.chat import (
     PaidBack,
     RecordPayment,
     RemoveItems,
+    wants_store_price,
     Rename,
     SetPrice,
     ShowBalances,
@@ -341,6 +342,28 @@ class ChatService:
         self._waiting: dict[tuple[int, int], _AskedAboutItem | _AskedYesNo | _AskedForItems] = {}
         # The item each person last added or changed, for "it's 4.99" or "I meant almond milk".
         self._last_item: dict[tuple[int, int], tuple[int, datetime]] = {}
+        # Store prices the bot just showed each person (item id -> cents), for "use the store price".
+        self._store_prices: dict[tuple[int, int], tuple[dict[int, int], datetime]] = {}
+
+    def remember_store_prices(
+        self, group_id: int, discord_user_id: int, prices: dict[int, int], ask_about: int | None = None
+    ) -> None:
+        """The bot showed these store prices (item id -> cents); "store price" can use them for a while.
+        ask_about: the bot also asked for that item's price, so wait for an answer about it
+        (after "the cheapest ones" the bot had stopped waiting, then offered a price)."""
+        if not prices:
+            return
+        key = (group_id, discord_user_id)
+        self._store_prices[key] = (dict(prices), self._clock())
+        if ask_about is not None and ask_about in prices and not isinstance(self._waiting.get(key), _AskedAboutItem):
+            item = self._grocery.open_item(group_id, ask_about)
+            self._waiting[key] = _AskedAboutItem(item.id, item.name, self._clock())
+
+    def _store_price(self, group_id: int, discord_user_id: int | None, item_id: int) -> int | None:
+        remembered = self._store_prices.get((group_id, discord_user_id)) if discord_user_id is not None else None
+        if remembered is None or self._clock() - remembered[1] > EXPIRES:
+            return None
+        return remembered[0].get(item_id)
 
     def needs_reading(self, group_id: int, discord_user_id: int, text: str) -> bool:
         """True if an AI model's reading of this message could help, so it's worth asking one.
@@ -373,6 +396,8 @@ class ChatService:
                     return Declined()
                 # Anything else is a new message: the question is dropped.
             intent = understand(text)
+            if waiting is None and isinstance(intent, NotUnderstood) and wants_store_price(text):
+                return self._use_store_price(key, display_name)  # "store price" after "skip"
             if isinstance(waiting, _AskedAboutItem) and _is_answer(intent, waiting):
                 if reading is not None and not _readable_answer(text):
                     request = intent_from_ai(reading, text)
@@ -448,6 +473,20 @@ class ChatService:
             item = self._grocery.change_split(group_id, actor, intent.name, self._parse_split(intent.split_text))
             return SplitChanged(self._summary(group_id, item, key))
         raise AssertionError(f"Unhandled intent: {intent}")
+
+    def _use_store_price(self, key: tuple[int, int], display_name: str) -> ChatResult:
+        """'store price' when the bot isn't waiting for an answer: the item whose store price was just shown,
+        if that's clear (their last item, or the only one shown)."""
+        group_id, user_id = key
+        remembered = self._store_prices.get(key)
+        prices = remembered[0] if remembered and self._clock() - remembered[1] <= EXPIRES else {}
+        last = self._last_item.get(key)
+        item_id = last[0] if last and last[0] in prices else (next(iter(prices)) if len(prices) == 1 else None)
+        if item_id is None:
+            raise GroceryError("Which item? Say it like `milk is 2.89`, or ask me `how much is milk?` first.")
+        self._grocery.require_member(group_id, user_id, display_name)
+        item = self._grocery.open_item(group_id, item_id)
+        return PriceSet(self._summary(group_id, self._grocery.set_price_by_id(group_id, item.id, prices[item_id]), key))
 
     def _last_item_of(self, key: tuple[int, int]) -> Item:
         """The item this person just worked on (in the last 15 minutes)."""
@@ -596,6 +635,13 @@ class ChatService:
             price = self._grocery.shopping_list(group_id).last_price(item)
             if price is None:
                 raise GroceryError(f"I don't know what {item.name} cost before. Tell me a price, like 4.99.")
+        if details.store_price and price is None:
+            price = self._store_price(group_id, actor.discord_user_id, item.id)
+            if price is None:
+                raise GroceryError(
+                    f"I haven't looked up {item.name} at your store just now. Ask me `how much is {item.name}?`, "
+                    "or tell me a price, like 4.99."
+                )
         split = self._parse_split(details.split_text) if details.split_text else None  # check names before changing anything
         if details.kind:
             item = self._grocery.rename_item(group_id, item.id, name_with_kind(item.name, details.kind))

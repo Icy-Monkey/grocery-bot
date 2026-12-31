@@ -501,11 +501,13 @@ def compared(results: Sequence[FindResult]) -> str:
             priced.append((unit, name))
     kinds = {unit[1] for unit, _ in priced}
     if len(priced) == len(results) and len(kinds) == 1:
-        (cheaper_unit, cheaper), (dearer_unit, _) = sorted(priced, key=lambda pair: pair[0][0])
-        if cheaper_unit[0] == dearer_unit[0]:
+        ranked = sorted(priced, key=lambda pair: pair[0][0])  # two, three... any number
+        if ranked[0][0][0] == ranked[-1][0][0]:
             lines.append("They cost the same per amount.")
+        elif len(ranked) > 2:
+            lines.append(f"**{ranked[0][1]}** is the cheapest per amount.")
         else:
-            lines.append(f"**{cheaper}** is cheaper per amount.")
+            lines.append(f"**{ranked[0][1]}** is cheaper per amount.")
     elif len(priced) == len(results):
         lines.append("They're sold in different ways (by weight vs. by volume), so I can't compare them directly.")
     return "\n".join(lines)

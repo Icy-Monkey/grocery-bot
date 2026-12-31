@@ -299,6 +299,17 @@ _PRICE = re.compile(
     r"(?:is|was|costs?|cost|came\s+to|comes\s+to|=|were|are|for|at|@)\s+(?P<price2>.+)$",
     I,
 )
+_STORE_PRICE = re.compile(
+    r"^(?:(?:ok\s+|okay\s+|yeah\s+|yes\s+)?(?:use|go\s+with|take|put|make\s+it)\s+)?(?:the\s+)?"
+    r"(?:(?:store|kroger|qfc|fred\s+meyer)(?:'?s)?\s+price|that\s+price|their\s+price|the\s+price\s+(?:you|u)\s+"
+    r"(?:said|found|showed|got)|what\s+(?:the\s+store|they|you)\s+(?:says?|charges?|said|found))$",
+    I,
+)
+def wants_store_price(text: str) -> bool:
+    """'store price', 'use that price': take the price the bot just showed from the group's store."""
+    return bool(_STORE_PRICE.match(clean_message(text)))
+
+
 _SAME_PRICE = re.compile(
     r"^(?:the\s+)?(?:same(?:\s+(?:as|price\s+as)\s+(?:last\s+time|before|usual))?|same\s+price|last\s+(?:time'?s\s+)?price|"
     r"what\s+it\s+(?:was|cost)\s+(?:last\s+time|before)|the\s+usual(?:\s+price)?|usual\s+price)$",
@@ -726,13 +737,14 @@ class Details:
     kind: str | None = None  # brand or size words, like "Lactaid 2%"
     price_cents: int | None = None
     same_price: bool = False  # "same as last time"
+    store_price: bool = False  # "use the store price": what the bot just showed from the group's store
     split_text: str | None = None
     skip: bool = False  # "any", "just add it": keep it as it is
     question: str | None = None  # something they asked the bot, like "do they have 1%"
 
     @property
     def empty(self) -> bool:
-        return not (self.kind or self.price_cents or self.same_price or self.split_text)
+        return not (self.kind or self.price_cents or self.same_price or self.store_price or self.split_text)
 
 
 _YES = re.compile(r"^(?:y|yes|yeah|yep|yup|ya|yea|sure|ok|okay|k|correct|right|do\s+it|go\s+ahead|please\s+do|"
@@ -812,7 +824,7 @@ def read_details(text: str) -> Details:
     kinds: list[str] = []
     questions: list[str] = []
     price_cents = None
-    same_price = skipped = False
+    same_price = store_price = skipped = False
     split_text = None
     for clause, asked in _clauses(text):
         if asked:
@@ -826,6 +838,9 @@ def read_details(text: str) -> Details:
             skipped = True
             continue
         rest = _ANY_BRAND.sub(" ", clause)
+        if _STORE_PRICE.match(rest.strip()):
+            store_price = True
+            continue
         if _SAME_PRICE.match(rest.strip()):
             same_price = True
             continue
@@ -844,6 +859,7 @@ def read_details(text: str) -> Details:
         kind=" ".join(kinds) or None,
         price_cents=price_cents,
         same_price=same_price,
+        store_price=store_price,
         split_text=split_text,
         question="; ".join(questions) or None,
     )

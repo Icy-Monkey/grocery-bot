@@ -59,7 +59,7 @@ def test_the_example_from_the_request(room):
     reply = room.say("Lactaid 2%, 4.99, everyone")  # a reply to the bot counts as a mention
     assert reply.startswith("Got it! Updated: **Lactaid 2% milk**")
     assert "$4.99" in reply and "split among everyone" in reply
-    assert "Jackson $2.50" in reply or "Jackson $2.49" in reply  # each person's share is repeated
+    assert "Jackson $2.50, Sam $2.49" in reply  # each share is repeated; the extra cent goes to who added it
 
 
 def test_everything_at_once_repeats_item_price_and_shares(room):
@@ -218,9 +218,10 @@ def _with_store(room, storage, catalog=None):
 def test_adding_an_item_shows_the_store_price(room, storage):
     _with_store(room, storage)
     reply = room.say(f"<@{BOT_ID}> add 1% milk")
-    assert reply.splitlines()[-1] == (
-        "💡 At QFC - University Village: **QFC 1% Lowfat Milk Half Gallon** (1/2 gal): **$2.89** · Aisle 100"
-    )
+    assert reply.splitlines()[-2:] == [
+        "💡 At QFC - University Village: **QFC 1% Lowfat Milk Half Gallon** (1/2 gal): **$2.89** · Aisle 100",
+        "Say **store price** to use it.",
+    ]
 
 
 def test_adding_several_items_shows_one_hint_each(room, storage):
@@ -320,3 +321,75 @@ def test_whats_on_the_list_shows_the_estimate(room, storage):
     room.say("skip")
     reply = room.say(f"<@{BOT_ID}> what's on the list?")
     assert reply.splitlines()[-1].startswith("💡 About **$2.89** more at QFC - University Village for 1 unpriced item ")
+
+
+
+@pytest.mark.parametrize("answer", ["store price", "use the store price", "qfc price", "use that price",
+                                    "go with qfc's price", "the price you found"])
+def test_store_price_answer_uses_the_price_just_shown(room, storage, answer):
+    _with_store(room, storage)
+    room.say(f"<@{BOT_ID}> add 1% milk")
+    reply = room.say(answer)
+    assert reply.startswith("Got it! Updated: **1% milk** `#1` · $2.89 · split among everyone")
+
+
+def test_store_price_with_a_split_in_one_answer(room, storage):
+    _with_store(room, storage)
+    room.say(f"<@{BOT_ID}> add 1% milk")
+    assert "· $2.89 · split among Jackson only" in room.say("store price, just me")
+
+
+def test_store_price_after_asking_about_the_store(room, storage):
+    """The screenshot case: the store answer offers its price too."""
+    _with_store(room, storage)
+    room.say(f"<@{BOT_ID}> can you add milk to the list")
+    reply = room.say("it will be for me, and do they have one percent?")
+    assert reply.endswith("How much is 1% milk? Or say **skip**.\nSay **store price** to use it.")
+    assert room.say("store price").startswith("Got it! Updated: **1% milk** `#1` · $2.89")
+
+
+def test_store_price_without_a_lookup_says_how(room):
+    room.say(f"<@{BOT_ID}> add milk")
+    reply = room.say("store price")
+    assert "I haven't looked up milk at your store just now" in reply
+
+
+def test_store_prices_are_per_person(room, storage):
+    _with_store(room, storage)
+    room.say(f"<@{BOT_ID}> add 1% milk")
+    room.say("skip")
+    reply = room.say(f"<@{BOT_ID}> 1% milk is the store price", user=SAM)  # Sam never saw the hint
+    assert "$2.89" not in reply
+
+
+def test_store_price_after_the_cheapest_ones(room, storage):
+    _with_store(room, storage)
+    room.say(f"<@{BOT_ID}> add eggs")
+    reply = room.say("the cheapest ones")
+    assert reply.endswith("Say **store price** to use it.")
+    assert room.say("use that price").startswith("Got it! Updated: **eggs** `#1` · $6.00")  # the 18-pack on sale
+
+
+def test_compare_three_items(room, storage):
+    """Found by fuzzing: three choices crashed the comparison."""
+    _with_store(room, storage)
+    reply = room.say(f"<@{BOT_ID}> what's cheaper, 1% milk, lactaid or eggs?")
+    assert reply.count("\n• ") == 3 and "Sorry" not in reply
+
+
+def test_fuzzed_comparison_message_gets_a_real_answer(room, storage):
+    _with_store(room, storage)
+    reply = room.say(f"<@{BOT_ID}> whats cheapest vs with versus and")
+    assert "Sorry, something went wrong" not in reply
+
+
+def test_store_price_after_skipping(room, storage):
+    _with_store(room, storage)
+    room.say(f"<@{BOT_ID}> add bread")
+    room.say("skip")
+    reply = room.say(f"<@{BOT_ID}> store price")
+    assert reply.startswith("Price set: **bread** `#1` · $2.89")  # the fake store's first plain match
+
+
+def test_store_price_with_nothing_shown(room):
+    assert "Which item?" in room.say(f"<@{BOT_ID}> use the store price")

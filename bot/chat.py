@@ -93,9 +93,15 @@ async def answer(
             reading = await _ask_model(reader, words, message.channel)
         result = chat.handle(group_id, message.author.id, message.author.display_name, words, reading)
         found, store_note = await _look_up(result, stores, group_id, words)
-        hints = await _price_hints(result, stores, group_id, cheapest=bool(_WANTS_CHEAPEST.search(words)))
+        hinted = await _price_hints(result, stores, group_id, cheapest=bool(_WANTS_CHEAPEST.search(words)))
+        hints = [hint for _, hint in hinted]
+        offered = _store_prices_shown(result, hinted, found)
+        asked = result.item.item.id if isinstance(result, ItemUpdated) and _still_asking_price(result) else None
+        chat.remember_store_prices(group_id, message.author.id, offered, ask_about=asked)
         estimate = await list_estimate(stores, group_id, result.shopping) if isinstance(result, ListShown) else None
         text = reply_text(result, f"@{me.display_name}", found=found, store_note=store_note, hints=hints, estimate=estimate)
+        if offered and _still_asking_price(result):
+            text += "\nSay **store price** to use it."
     except Exception:
         log.exception("Chat message failed")
         text = SORRY
@@ -171,33 +177,55 @@ MAX_HINTS = 5  # a long /add list shouldn't mean a long wait
 _WANTS_CHEAPEST = re.compile(r"\b(?:cheapest|cheap|least\s+expensive)\b", re.I)
 
 
+def _store_prices_shown(
+    result: ChatResult, hinted: Sequence[tuple[int, FindResult]], found: Sequence[FindResult] | None
+) -> dict[int, int]:
+    """Item id -> the store price just shown for it, so "store price" can use it."""
+    prices = {item_id: hint.products[0].best_price_cents for item_id, hint in hinted
+              if hint.products and hint.products[0].best_price_cents is not None}
+    if isinstance(result, QuestionAnswered) and result.still_asking and result.item and found and len(found) == 1:
+        top = found[0].products[0] if found[0].products else None
+        if top is not None and top.best_price_cents is not None:
+            prices[result.item.item.id] = top.best_price_cents  # "do they have 1%?" while asking about the milk
+    return prices
+
+
+def _still_asking_price(result: ChatResult) -> bool:
+    """The bot's reply asks for this item's price (so "store price" is a useful answer)."""
+    if isinstance(result, ItemsAdded):
+        return result.ask_price
+    if isinstance(result, QuestionAnswered):
+        return result.still_asking and result.item is not None and result.item.item.price_cents is None
+    return isinstance(result, ItemUpdated) and result.item.item.price_cents is None
+
+
 async def _price_hints(
     result: ChatResult, stores: StoreService | None, group_id: int, cheapest: bool = False
-) -> list[FindResult]:
+) -> list[tuple[int, FindResult]]:
     """For items just added (or changed) without a price: the best match at the group's store, if one is picked.
     After "the cheapest ones", the cheapest match by price per amount."""
     if isinstance(result, ItemsAdded):
-        names = [summary.item.name for summary in result.items if summary.item.price_cents is None]
+        items = [summary.item for summary in result.items if summary.item.price_cents is None]
     elif isinstance(result, ItemUpdated) and (result.changed or cheapest) and result.item.item.price_cents is None:
-        names = [result.item.item.name]
+        items = [result.item.item]
     else:
         return []
-    if not names or stores is None or not stores.connected:
+    if not items or stores is None or not stores.connected:
         return []
     shop = stores.store_for(group_id)  # database: stays on this thread
     if shop is None:
         return []
 
-    async def look_up(name: str) -> FindResult | None:
+    async def look_up(item) -> tuple[int, FindResult] | None:
         try:
-            return await asyncio.to_thread(stores.find_at, shop, name, 1, cheapest)
+            return item.id, await asyncio.to_thread(stores.find_at, shop, item.name, 1, cheapest)
         except GroceryError as error:  # a hint is extra: never let it spoil the reply
-            log.warning("Skipped the store price hint for %r: %s", name, error)
+            log.warning("Skipped the store price hint for %r: %s", item.name, error)
             return None
 
     # All at once, not one after another: 4 items take as long as 1.
-    found = await asyncio.gather(*(look_up(name) for name in names[:MAX_HINTS]))
-    return [result for result in found if result is not None]
+    found = await asyncio.gather(*(look_up(item) for item in items[:MAX_HINTS]))
+    return [pair for pair in found if pair is not None]
 
 
 async def _ask_model(reader: OllamaReader, words: str, channel: discord.abc.Messageable) -> dict | None:
