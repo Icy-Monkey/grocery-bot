@@ -188,11 +188,3 @@ pytest
 
 Tests never touch your real database or Discord. They use temporary database
 files and a fake Discord chat (`tests/conftest.py`).
-
-## Side projects
-
-[side-projects/](side-projects/) holds two related apps, each with its own
-README and tests: a **meal planner** (recipes, a weekly plan, and one combined
-shopping list that can be pasted into this bot) and a read-only **dashboard**
-for this bot's database.
-
