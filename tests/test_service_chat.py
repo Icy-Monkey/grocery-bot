@@ -24,6 +24,7 @@ from services.chat import (
     PaymentRecorded,
     PriceSet,
     Problem,
+    QuestionAnswered,
     SplitChanged,
     Understood,
 )
@@ -346,3 +347,49 @@ def test_like_is_not_a_brand(chat, service, group):
 
 def test_yes_or_no_never_needs_the_ai(chat, group):
     assert not chat.needs_reading(group, JACKSON_ACCOUNT, "no")
+
+
+# --- Questions ---
+
+
+def test_the_screenshot_answer_applies_the_split_and_kind_and_keeps_asking(chat, service, group):
+    say(chat, group, "can you add milk to the list")
+    result = say(chat, group, "it will be for me, and do they have one percent?")
+    assert isinstance(result, QuestionAnswered) and result.topic == "store"
+    assert result.updated and result.still_asking
+    [milk] = open_items(service, group)
+    assert (milk.name, milk.split_type) == ("1% milk", SplitType.ME)
+    assert isinstance(say(chat, group, "3.49"), ItemUpdated)  # still waiting for the price
+    assert open_items(service, group)[0].price_cents == 349
+
+
+def test_how_much_is_it_usually_gives_last_price(chat, service, group):
+    say(chat, group, "add milk for 4.99 split evenly")
+    service.record_payment(group, service.require_member(group, JACKSON_ACCOUNT))
+    say(chat, group, "add milk")
+    result = say(chat, group, "how much is it usually?")
+    assert result.topic == "price" and result.last_price == 499 and result.still_asking
+    assert say(chat, group, "same").item.item.price_cents == 499
+
+
+def test_store_questions_while_asking_keep_waiting(chat, service, group):
+    say(chat, group, "add coffee")
+    for question in ("what brands are there", "is it cheaper at walmart"):
+        result = say(chat, group, question)
+        assert isinstance(result, QuestionAnswered) and result.topic == "store", question
+    assert isinstance(say(chat, group, "ok just 8.99"), ItemUpdated)
+    assert open_items(service, group)[0].price_cents == 899
+
+
+def test_questions_as_new_messages(chat, service, group):
+    say(chat, group, "add milk for 4.99")
+    say(chat, group, "skip")
+    milk = say(chat, group, "how much is milk?")
+    assert (milk.topic, milk.item.item.price_cents) == ("price", 499)
+    assert say(chat, group, "does kroger have oat milk?") == QuestionAnswered("store", "oat milk")
+    assert say(chat, group, "how much is it?") == QuestionAnswered("price")
+
+
+def test_ai_cannot_turn_a_store_question_into_balances(chat, service, group):
+    result = chat.handle(group, JACKSON_ACCOUNT, "Jackson", "is it cheaper at walmart", reading=ai("show_balances"))
+    assert isinstance(result, QuestionAnswered)

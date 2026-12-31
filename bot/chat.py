@@ -11,6 +11,7 @@ import logging
 import re
 
 import discord
+from discord.utils import escape_markdown
 
 from bot import formatting
 from bot.formatting import describe_split, fit_message, item_name, price_text
@@ -34,6 +35,7 @@ from services.chat import (
     PaymentRecorded,
     PriceSet,
     Problem,
+    QuestionAnswered,
     SplitChanged,
     Understood,
 )
@@ -195,6 +197,8 @@ def reply_text(result: ChatResult, me: str = "@Grocery Bot") -> str:
         )
     if isinstance(result, Problem):
         return result.message
+    if isinstance(result, QuestionAnswered):
+        return _question_reply(result)
     if isinstance(result, Understood):
         if result.kind == "greeting":
             return f"Hi {result.name}! What do you need? Try `{me} add milk` or `{me} what's on the list?`"
@@ -204,6 +208,39 @@ def reply_text(result: ChatResult, me: str = "@Grocery Bot") -> str:
             return help_text(me)
         return "Sorry, I don't understand that one. " + help_text(me)
     raise AssertionError(f"Unhandled chat result: {result}")
+
+
+NO_STORE_YET = (
+    "I can't check what stores have or charge yet (that's coming in a later version), "
+    "so for now I go by what you tell me."
+)
+
+
+def _question_reply(result: QuestionAnswered) -> str:
+    lines = []
+    if result.updated and result.item:
+        lines.append(f"Got it: {summary_line(result.item)}")
+    name = f"**{escape_markdown(result.item_name)}**" if result.item_name else None
+    on_list_price = result.item.item.price_cents if result.item else None
+    if result.topic == "store":
+        lines.append(NO_STORE_YET)
+    elif result.topic == "price" and name is None:
+        lines.append("Which item do you mean? Ask like `how much is milk?`")
+    elif result.topic == "price" and on_list_price is not None:
+        lines.append(f"{name} is on the list at **{format_cents(on_list_price)}**.")
+    elif result.topic == "price" and result.last_price is not None:
+        again = " Say **same** to use that price again." if result.still_asking else ""
+        lines.append(f"Last time {name} was **{format_cents(result.last_price)}**.{again}")
+    elif result.topic == "price":
+        lines.append(f"I don't know what {name} costs yet: nobody has bought it through me before. {NO_STORE_YET}")
+    else:
+        lines.append("Sorry, I can't answer that one.")
+    if result.still_asking and result.item:
+        if result.item.item.price_cents is None:
+            lines.append(f"How much is {item_name(result.item.item)}? Or say **skip**.")
+        else:
+            lines.append("Anything else, like the brand or who it's for? Or say **skip**.")
+    return "\n".join(lines)
 
 
 def _added(result: ItemsAdded, me: str) -> str:

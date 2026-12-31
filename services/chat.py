@@ -9,11 +9,12 @@ Results are plain data; the bot layer turns them into messages.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 from core.chat import (
     AddItems,
+    AskedQuestion,
     ChangeSplit,
     Details,
     Greeting,
@@ -29,6 +30,7 @@ from core.chat import (
     Thanks,
     intent_from_ai,
     name_with_kind,
+    question_topic,
     read_details,
     refers_back,
     understand,
@@ -149,6 +151,18 @@ class Understood:
 
 
 @dataclass(frozen=True)
+class QuestionAnswered:
+    """A question the bot can only partly answer: last time's price yes, store stock no (not yet)."""
+
+    topic: str  # "price", "store" or "other"
+    item_name: str | None = None
+    item: ItemSummary | None = None  # the item on the list it's about, if any
+    last_price: int | None = None
+    updated: bool = False  # the same message also gave a brand, price or split, and it was applied
+    still_asking: bool = False  # the bot is still waiting for details about the item
+
+
+@dataclass(frozen=True)
 class Problem:
     message: str
 
@@ -156,6 +170,7 @@ class Problem:
 ChatResult = (
     ItemsAdded | ItemUpdated | ItemsRemoved | PriceSet | SplitChanged | ListShown | BalancesShown | ConfirmPayment
     | PaymentRecorded | ConfirmGuess | ConfirmAddWithPrice | Joined | Declined | NeedAnswer | Understood | Problem
+    | QuestionAnswered
 )
 
 
@@ -183,14 +198,16 @@ def _readable_answer(text: str) -> bool:
         details = read_details(text)
     except GroceryError:
         return True  # e.g. "$0": an answer, just a wrong one; the answer path explains
-    return details.skip or not details.empty
+    return details.skip or not details.empty or bool(details.question and question_topic(details.question))
 
 
-def _is_answer(intent: Intent | NotUnderstood) -> bool:
-    """While waiting for brand/price/split: 'Lactaid 2%, 4.99' or 'it's 4.99' is an answer;
-    'bananas are 1.29' or 'add eggs' names its own item, so it's a new request."""
+def _is_answer(intent: Intent | NotUnderstood, waiting: "_AskedAboutItem") -> bool:
+    """While waiting for brand/price/split: 'Lactaid 2%, 4.99', 'it's 4.99' or 'how much is it usually?'
+    is about that item; 'bananas are 1.29', 'add eggs' or 'how much is milk?' (asked about coffee) is new."""
     if isinstance(intent, NotUnderstood):
         return True
+    if isinstance(intent, AskedQuestion):
+        return intent.item is None or intent.item.casefold() in waiting.item_name.casefold()
     return isinstance(intent, (SetPrice, ChangeSplit)) and refers_back(intent.name)
 
 
@@ -226,7 +243,7 @@ class ChatService:
         if yes_or_no(text) is not None:
             return False
         intent = understand(text)
-        if isinstance(waiting, _AskedAboutItem) and _is_answer(intent):
+        if isinstance(waiting, _AskedAboutItem) and _is_answer(intent, waiting):
             return not _readable_answer(text)  # "we also need eggs" isn't an answer; maybe a request
         return isinstance(intent, _AI_MAY_IMPROVE)
 
@@ -247,7 +264,7 @@ class ChatService:
                     return Declined()
                 # Anything else is a new message: the question is dropped.
             intent = understand(text)
-            if isinstance(waiting, _AskedAboutItem) and _is_answer(intent):
+            if isinstance(waiting, _AskedAboutItem) and _is_answer(intent, waiting):
                 if reading is not None and not _readable_answer(text):
                     request = intent_from_ai(reading, text)
                     if request is not None:
@@ -298,6 +315,8 @@ class ChatService:
             return ItemsRemoved(tuple(self._grocery.remove_item(group_id, actor, name) for name in intent.names))
         if isinstance(intent, SetPrice):
             return self._set_price(key, actor, intent)
+        if isinstance(intent, AskedQuestion):
+            return self._question(group_id, intent)
         if isinstance(intent, ChangeSplit):
             item = self._grocery.change_split(group_id, actor, intent.name, self._parse_split(intent.split_text))
             return SplitChanged(self._summary(group_id, item))
@@ -343,6 +362,18 @@ class ChatService:
             item = self._grocery.set_price(group_id, actor, intent.name, intent.price_cents)
         return PriceSet(self._summary(group_id, item))
 
+    def _question(self, group_id: int, question: AskedQuestion) -> QuestionAnswered:
+        shopping = self._grocery.shopping_list(group_id)
+        if question.item is None:
+            return QuestionAnswered(question.topic)
+        query = question.item.casefold()
+        on_list = next((item for item in shopping.items if query in item.name.casefold()), None)
+        summary = self._summary(group_id, on_list) if on_list else None
+        last = summary.last_price if summary else None
+        if last is None:
+            last = next((cents for name, cents in shopping.last_prices.items() if query in name), None)
+        return QuestionAnswered(question.topic, question.item, summary, last)
+
     # --- Answers to "which brand? what price? who shares it?" ---
 
     def _answer_about_item(self, key: tuple[int, int], display_name: str, waiting: _AskedAboutItem, text: str) -> ChatResult:
@@ -352,6 +383,8 @@ class ChatService:
         except GroceryError as error:  # e.g. "$0": keep waiting for a proper answer
             self._waiting[key] = waiting
             return Problem(str(error))
+        if details.question and (question_topic(details.question) or not details.empty):
+            return self._question_while_asking(key, display_name, waiting, details)
         if details.empty and not details.skip:
             self._waiting[key] = waiting
             return NeedAnswer(waiting.item_name)
@@ -364,6 +397,22 @@ class ChatService:
         except GroceryError:
             self._waiting[key] = waiting  # e.g. an unknown name in the split: let them try again
             raise
+
+    def _question_while_asking(
+        self, key: tuple[int, int], display_name: str, waiting: _AskedAboutItem, details: Details
+    ) -> QuestionAnswered:
+        """'for me, and do they have 1%?': use what was answered, respond to the question, keep asking."""
+        group_id, user_id = key
+        item = self._grocery.open_item(group_id, waiting.item_id)
+        updated = not details.empty
+        if updated:
+            actor = self._grocery.require_member(group_id, user_id, display_name)
+            summary = self._apply(group_id, actor, item, replace(details, question=None))
+        else:
+            summary = self._summary(group_id, item)
+        self._waiting[key] = _AskedAboutItem(item.id, summary.item.name, self._clock())
+        topic = question_topic(details.question) or "other"
+        return QuestionAnswered(topic, summary.item.name, summary, summary.last_price, updated, still_asking=True)
 
     def _apply(self, group_id: int, actor: Person, item: Item, details: Details) -> ItemSummary:
         price = details.price_cents

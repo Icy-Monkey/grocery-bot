@@ -81,9 +81,17 @@ class Thanks:
     pass
 
 
+@dataclass(frozen=True)
+class AskedQuestion:
+    """'how much is milk usually?' (topic 'price') or 'does kroger have oat milk?' (topic 'store')."""
+
+    topic: str
+    item: str | None = None
+
+
 Intent = (
     AddItems | RemoveItems | SetPrice | ChangeSplit | ShowList | ShowBalances | RecordPayment | Join | Help
-    | Greeting | Thanks
+    | Greeting | Thanks | AskedQuestion
 )
 
 
@@ -296,7 +304,43 @@ def understand(text: str) -> Intent | NotUnderstood:
             return SetPrice(item, None)
         if item and _PRICE_TEXT.match(price_text):
             return SetPrice(item, _price(price_text))
+    if (topic := question_topic(message)) and (text.strip().endswith("?") or QUESTION_WORDS.match(message)):
+        return AskedQuestion(topic, _question_item(message))
     return NotUnderstood(_guess(message))
+
+
+_STORE_TOPIC = re.compile(
+    r"\b(?:brands?|have|has|sell|sells|carry|carries|stock|stocked|cheaper|cheapest|expensive|aisle|where|stores?|"
+    r"kroger|walmart|target|costco|aldi|trader\s+joe'?s|whole\s+foods|publix|safeway|heb|h-e-b|meijer|wegmans|"
+    r"delivery|deliver|on\s+sale|sale|coupons?|deals?|options?|available)\b",
+    I,
+)
+_PRICE_TOPIC = re.compile(r"\b(?:how\s+much|cost|costs|price|prices|pricey|usually|normally|last\s+time|go\s+for)\b", I)
+
+
+def question_topic(question: str) -> str | None:
+    """'store' for what a store has or charges, 'price' for what something costs, else None."""
+    if _STORE_TOPIC.search(question):
+        return "store"
+    if _PRICE_TOPIC.search(question):
+        return "price"
+    return None
+
+
+def _question_item(question: str) -> str | None:
+    """The item a question is about: 'how much is milk usually' -> 'milk'; 'how much is it' -> None."""
+    match = re.search(
+        r"^how\s+much\s+(?:is|are|was|were|does|do|did|would|will)\s+(?P<a>.+?)"
+        r"(?:\s+(?:usually|normally|typically|cost|costs|go\s+for|run|be|last\s+time|at\s+.+))*$"
+        r"|^(?:do|does|can|could|will|would|is|are)\s+(?:they|you|u|it|kroger|walmart|target|costco|aldi|the\s+store|"
+        r"there)\s+(?:have|sell|carry|stock|got|any)\s+(?:any\s+)?(?P<b>.+?)(?:\s+(?:at|in)\s+.+)?$"
+        r"|^what(?:'s|\s+is|\s+are)\s+(?:the\s+)?(?:price|prices|cost)\s+(?:of|for|on)\s+(?P<c>.+)$",
+        question, I,
+    )
+    if not match:
+        return None
+    name = _tidy_name(match.group("a") or match.group("b") or match.group("c"))
+    return None if not name or refers_back(name) else name
 
 
 def _guess(message: str) -> Intent | None:
@@ -655,6 +699,8 @@ AI_SHAPE = {
 
 _SPLIT_FOR_ME = re.compile(r"\b(?:me|i|i'?m|my|myself|mine)\b", I)
 _SPLIT_FOR_ALL = re.compile(r"\b(?:everyone|everybody|all|evenly|equally|split|share|us)\b", I)
+_ABOUT_THE_LIST = re.compile(r"\b(?:list|cart|need|needs|have|got|so\s+far|buy|get|shopping|groceries|on\s+there)\b", I)
+_ABOUT_MONEY_OWED = re.compile(r"\b(?:owe|owes|owed|owing|balances?|square|even|debts?|tab|pay|paid|money|settle)\b", I)
 _ASKS_FOR_HELP = re.compile(r"\b(?:help|what\s+can\s+you|how\s+do\s+i|commands?)\b", I)
 
 
@@ -677,9 +723,9 @@ def intent_from_ai(answer: object, message: str) -> Intent | None:
         return SetPrice(items[0], price)
     if action == "change_split" and len(items) == 1 and split is not None:
         return ChangeSplit(items[0], split)
-    if action == "show_list":
+    if action == "show_list" and _ABOUT_THE_LIST.search(message):
         return ShowList()
-    if action == "show_balances":
+    if action == "show_balances" and _ABOUT_MONEY_OWED.search(message):
         return ShowBalances()
     if action == "paid" and "?" not in message and not QUESTION_WORDS.match(message.strip()):
         return RecordPayment()  # the bot still asks "yes or no?" before recording it
@@ -699,7 +745,7 @@ def _ai_items(items: object, message: str) -> list[str]:
         if not isinstance(item, str):
             return []
         name = _tidy_name(item)
-        if not name or not _said(name, message):
+        if not name or not re.search(r"[a-z]", name, I) or not _said(name, message):
             return []  # one made-up item: don't trust any of it
         found.append(name)
     return found
