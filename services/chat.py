@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from core.chat import (
-    NEW_REQUESTS,
     AddItems,
     ChangeSplit,
     Details,
@@ -30,6 +29,7 @@ from core.chat import (
     Thanks,
     name_with_kind,
     read_details,
+    refers_back,
     understand,
     yes_or_no,
 )
@@ -161,6 +161,14 @@ ChatResult = (
 # --- What the bot is waiting for ---
 
 
+def _is_answer(intent: Intent | NotUnderstood) -> bool:
+    """While waiting for brand/price/split: 'Lactaid 2%, 4.99' or 'it's 4.99' is an answer;
+    'bananas are 1.29' or 'add eggs' names its own item, so it's a new request."""
+    if isinstance(intent, NotUnderstood):
+        return True
+    return isinstance(intent, (SetPrice, ChangeSplit)) and refers_back(intent.name)
+
+
 @dataclass(frozen=True)
 class _AskedAboutItem:
     item_id: int
@@ -200,9 +208,10 @@ class ChatService:
                 if answer is False:
                     return Declined()
                 # Anything else is a new message: the question is dropped.
-            if isinstance(waiting, _AskedAboutItem) and not isinstance(understand(text), NEW_REQUESTS):
+            intent = understand(text)
+            if isinstance(waiting, _AskedAboutItem) and _is_answer(intent):
                 return self._answer_about_item(key, display_name, waiting, text)
-            return self._do(key, display_name, understand(text))
+            return self._do(key, display_name, intent)
         except GroceryError as error:
             return Problem(str(error))
 
@@ -225,6 +234,8 @@ class ChatService:
             return ConfirmGuess(intent.guess)
 
         actor = self._grocery.require_member(group_id, user_id, display_name)
+        if isinstance(intent, (SetPrice, ChangeSplit)) and refers_back(intent.name):
+            return Problem(f"Which item do you mean? Say it like \"milk is 4.99\" or \"the chips are for me\".")
         if isinstance(intent, ShowList):
             return ListShown(self._grocery.shopping_list(group_id))
         if isinstance(intent, ShowBalances):

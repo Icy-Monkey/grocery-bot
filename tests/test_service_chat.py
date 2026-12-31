@@ -139,6 +139,30 @@ def test_a_new_request_instead_of_an_answer_is_just_done(chat, service, group):
     assert [item.name for item in open_items(service, group)] == ["milk", "eggs"]
 
 
+def test_a_price_for_another_item_is_not_taken_as_the_answer(chat, service, group):
+    say(chat, group, "add paper towels")
+    assert say(chat, group, "bananas are 1.29") == ConfirmAddWithPrice("bananas", 129)
+    assert open_items(service, group)[0].price_cents is None  # the paper towels weren't touched
+
+
+def test_it_means_the_item_being_asked_about(chat, service, group):
+    say(chat, group, "add milk")
+    assert isinstance(say(chat, group, "it's 4.99"), ItemUpdated)
+    say(chat, group, "add chips")
+    assert isinstance(say(chat, group, "it is just for me"), ItemUpdated)
+    prices = {item.name: (item.price_cents, item.split_type) for item in open_items(service, group)}
+    assert prices == {"milk": (499, SplitType.EVERYONE), "chips": (None, SplitType.ME)}
+
+
+def test_it_with_nothing_asked_asks_which_item(chat, group):
+    problem = say(chat, group, "it is 4.99")
+    assert isinstance(problem, Problem) and "Which item" in problem.message
+
+
+def test_a_stray_yes_is_not_something_to_buy(chat, group):
+    assert say(chat, group, "yes") == Understood("not understood")
+
+
 def test_questions_expire(chat, service, group, clock):
     say(chat, group, "add milk")
     clock.now += EXPIRES + timedelta(seconds=1)

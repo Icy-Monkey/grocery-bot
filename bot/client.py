@@ -7,11 +7,14 @@ import discord
 from discord import app_commands
 from discord.ext import tasks
 
+from bot import chat
 from bot.commands import register_commands
 from bot.commands.common import send
+from bot.parsing import parse_split
 from bot.reminder_loop import CHECK_EVERY_MINUTES, post_due_reminders
 from config import Settings
 from core.errors import GroceryError
+from services.chat import ChatService
 from services.grocery import GroceryService
 
 log = logging.getLogger(__name__)
@@ -51,7 +54,13 @@ class GroceryBot(discord.Client):
         )
         self.tree = GroceryCommandTree(self)
         self.service = service
+        self.chat = ChatService(service, parse_split)
         register_commands(self.tree, service, settings)
+
+    async def on_message(self, message: discord.Message) -> None:
+        """Runs for every message the bot can see; it answers the ones that @mention it."""
+        if self.user is not None and chat.is_for_me(message, self.user):
+            await chat.answer(message, self.user, self.chat, self.service)
 
     async def setup_hook(self) -> None:
         """Runs once after logging in: send our command list to Discord, start the reminder clock."""

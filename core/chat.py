@@ -253,6 +253,8 @@ def understand(text: str) -> Intent | NotUnderstood:
 
 def _guess(message: str) -> Intent | None:
     """A best guess at what an unclear message meant, to ask about."""
+    if yes_or_no(message) is not None or _SKIP.match(message):
+        return None  # a stray "yes" or "skip" isn't something to buy
     first, _, rest = message.partition(" ")
     close = difflib.get_close_matches(first.lower(), _VERBS, n=1, cutoff=0.75)  # typos: "ad milk", "remvoe eggs"
     if close and rest:
@@ -397,6 +399,11 @@ _SKIP = re.compile(r"^(?:any|anything|whatever|doesn'?t\s+matter|does\s+not\s+ma
                    r"dont\s+care|don'?t\s+know|idk|not\s+sure|any\s+is\s+fine|no\s+idea|that'?s\s+it)$", I)
 _ANY_BRAND = re.compile(r"\b(?:any|no|whatever|whichever|generic|store)\s+(?:brand|kind|type)(?:\s+is\s+fine)?\b"
                         r"|\b(?:brand|kind)\s+(?:doesn'?t|does\s+not)\s+matter\b", I)
+
+
+def refers_back(name: str) -> bool:
+    """'it', 'that', 'those': the item being talked about, not a new one."""
+    return name.casefold() in {"it", "that", "this", "them", "those", "these", "that one", "this one"}
 
 
 def yes_or_no(text: str) -> bool | None:
