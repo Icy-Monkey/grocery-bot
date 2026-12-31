@@ -365,6 +365,10 @@ def understand(text: str) -> Intent | NotUnderstood:
     return NotUnderstood(_guess(message))
 
 
+_STORE_NAMES = (
+    r"kroger|qfc|fred\s+meyers?|ralphs|king\s+soopers|fry'?s|smith'?s|harris\s+teeter|walmart|target|costco|aldi|"
+    r"trader\s+joe'?s|whole\s+foods|publix|safeway|heb|h-e-b|meijer|wegmans"
+)
 _SMALL_TALK = {
     "who": re.compile(r"^(?:who|what)\s+(?:are|r)\s+(?:you|u)\b|^what'?s\s+your\s+name|^are\s+(?:you|u)\s+(?:a\s+)?"
                       r"(?:bot|human|real|robot|ai|person)\b", I),
@@ -372,8 +376,8 @@ _SMALL_TALK = {
     "joke": re.compile(r"\bjokes?\b|make\s+me\s+laugh|say\s+something\s+funny", I),
     "laugh": re.compile(r"^(?:lol|lmao|lmfao|haha+|hehe+|rofl|xd|😂|🤣)(?:\s*(?:lol|lmao|haha+|😂|🤣))*$", I),
     "bye": re.compile(r"^(?:good\s*night|gn|night|bye|goodbye|see\s+ya|cya|later|ttyl)$", I),
-    "shopping": re.compile(r"\b(?:heading|going|off|on\s+my\s+way)\s+to\s+(?:the\s+)?(?:store|kroger|walmart|target|costco|"
-                           r"aldi|grocery|groceries)\b|\bi'?ll\s+(?:get|grab|buy|pick\s+up)\s+(?:everything|it\s+all|"
+    "shopping": re.compile(rf"\b(?:heading|going|off|on\s+my\s+way)\s+to\s+(?:the\s+)?(?:store|{_STORE_NAMES}|"
+                           r"grocery|groceries)\b|\bi'?ll\s+(?:get|grab|buy|pick\s+up)\s+(?:everything|it\s+all|"
                            r"the\s+(?:stuff|groceries|list))\b|\bi'?m\s+(?:going\s+)?(?:grocery\s+)?shopping\b", I),
     "rude": re.compile(r"^(?:bad\s+bot|(?:you'?re|ur|you\s+are)\s+(?:dumb|stupid|useless|broken|bad))$", I),
 }
@@ -440,7 +444,7 @@ def _correction(message: str) -> Intent | None:
 _STORE_TOPIC = re.compile(
     r"\b(?:they|you|u|it)\s+(?:have|has|got)\b|\b(?:brands?|sell|sells|carry|carries|stock|stocked|cheaper|cheapest|"
     r"expensive|aisle|where|stores?|size|sizes|big|bigger|biggest|small|smaller|box|boxes|"
-    r"kroger|walmart|target|costco|aldi|trader\s+joe'?s|whole\s+foods|publix|safeway|heb|h-e-b|meijer|wegmans|"
+    rf"{_STORE_NAMES}|"
     r"delivery|deliver|on\s+sale|sale|coupons?|deals?|options?|available)\b",
     I,
 )
@@ -461,7 +465,7 @@ def _question_item(question: str) -> str | None:
     match = re.search(
         r"^how\s+much\s+(?:is|are|was|were|does|do|did|would|will)\s+(?P<a>.+?)"
         r"(?:\s+(?:usually|normally|typically|cost|costs|go\s+for|run|be|last\s+time|at\s+.+))*$"
-        r"|^(?:do|does|can|could|will|would|is|are)\s+(?:they|you|u|it|kroger|walmart|target|costco|aldi|the\s+store|"
+        rf"|^(?:do|does|can|could|will|would|is|are)\s+(?:they|you|u|it|{_STORE_NAMES}|the\s+store|"
         r"there)\s+(?:have|sell|carry|stock|got|any)\s+(?:any\s+)?(?P<b>.+?)(?:\s+(?:at|in)\s+.+)?$"
         r"|^what(?:'s|\s+is|\s+are)\s+(?:the\s+)?(?:price|prices|cost)\s+(?:of|for|on)\s+(?P<c>.+)$",
         question, I,

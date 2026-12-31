@@ -175,3 +175,36 @@ def test_whose_turn(room):
     room.say(f"<@{BOT_ID}> I paid", user=SAM)
     room.say("yes", user=SAM)
     assert room.say(f"<@{BOT_ID}> whose turn is it?").startswith("**Jackson** owes the most right now ($10.00)")
+
+
+# --- Questions answered with the group's store (fake Kroger) ---
+
+from services.store import StoreService  # noqa: E402
+from tests.test_bot_store import U_VILLAGE, FakeCatalog  # noqa: E402
+
+
+def test_the_screenshot_question_gets_real_store_answers(room, storage):
+    room.bot.stores = StoreService(storage, FakeCatalog())
+    room.bot.stores.choose_store(room.bot.service.group_for_server(SERVER_ID), U_VILLAGE)
+    room.say(f"<@{BOT_ID}> can you add milk to the list")
+    reply = room.say("it will be for me, and do they have one percent?")
+    assert reply.startswith("Got it: **1% milk** `#1` · no price yet · split among Jackson only")
+    assert "🔎 **1% milk** at QFC - University Village:" in reply
+    assert "1. **QFC 1% Lowfat Milk Half Gallon** (1/2 gal): **$2.89** · Aisle 100" in reply
+    assert "How much is 1% milk?" in reply  # still asks for the price you'll pay
+
+
+def test_store_and_price_questions_without_a_list_item(room, storage):
+    room.bot.stores = StoreService(storage, FakeCatalog())
+    room.bot.stores.choose_store(room.bot.service.group_for_server(SERVER_ID), U_VILLAGE)
+    assert "**$6.00** on sale (usually $6.79)" in room.say(f"<@{BOT_ID}> how much are eggs at qfc")
+    assert "⚠️ out of stock" in room.say(f"<@{BOT_ID}> does qfc have lactaid?")
+
+
+def test_store_questions_before_picking_a_store(room, storage):
+    room.bot.stores = StoreService(storage, FakeCatalog())
+    assert "/store zip:" in room.say(f"<@{BOT_ID}> do they have oat milk?")
+
+
+def test_store_questions_without_a_store_connection(room):
+    assert "hasn't connected a store" in room.say(f"<@{BOT_ID}> do they have oat milk?")

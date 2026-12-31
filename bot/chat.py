@@ -48,7 +48,9 @@ from services.chat import (
     Understood,
 )
 from ai.ollama import OllamaReader
+from core.errors import GroceryError
 from services.grocery import GroceryService, PaybackResult
+from services.store import FindResult, StoreService
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +79,7 @@ async def answer(
     chat: ChatService,
     grocery: GroceryService,
     reader: OllamaReader | None = None,
+    stores: StoreService | None = None,
 ) -> None:
     """Reply to one message for the bot."""
     try:
@@ -86,7 +89,8 @@ async def answer(
         if reader is not None and chat.needs_reading(group_id, message.author.id, words):
             reading = await _ask_model(reader, words, message.channel)
         result = chat.handle(group_id, message.author.id, message.author.display_name, words, reading)
-        text = reply_text(result, f"@{me.display_name}")
+        found, store_note = await _look_up(result, stores, group_id)
+        text = reply_text(result, f"@{me.display_name}", found=found, store_note=store_note)
     except Exception:
         log.exception("Chat message failed")
         text = SORRY
@@ -95,6 +99,29 @@ async def answer(
     except discord.HTTPException:
         # Replying needs 'Read Message History'; without it, post a plain message instead.
         await message.channel.send(fit_message(text))
+
+
+PICK_A_STORE = (
+    "Pick your store with `/store zip:<your zip> chain:QFC` (or Fred Meyer) and I can check prices, sales and aisles there."
+)
+
+
+async def _look_up(
+    result: ChatResult, stores: StoreService | None, group_id: int
+) -> tuple[FindResult | None, str | None]:
+    """For a question about what a store has or charges: look the item up at the group's store.
+    Returns what was found, or a note saying why there's no store info."""
+    if not isinstance(result, QuestionAnswered) or result.topic not in ("store", "price") or not result.item_name:
+        return None, None
+    if stores is None or not stores.connected:
+        return None, NO_STORE_YET
+    shop = stores.store_for(group_id)  # database: stays on this thread
+    if shop is None:
+        return None, PICK_A_STORE
+    try:
+        return await asyncio.to_thread(stores.find_at, shop, result.item_name), None
+    except GroceryError as error:  # Kroger is down, the key stopped working...
+        return None, str(error)
 
 
 async def _ask_model(reader: OllamaReader, words: str, channel: discord.abc.Messageable) -> dict | None:
@@ -161,8 +188,10 @@ def help_text(me: str) -> str:
     ])
 
 
-def reply_text(result: ChatResult, me: str = "@Grocery Bot") -> str:
-    """Turn a chat result into the bot's reply."""
+def reply_text(
+    result: ChatResult, me: str = "@Grocery Bot", *, found: FindResult | None = None, store_note: str | None = None
+) -> str:
+    """Turn a chat result into the bot's reply. `found` is what the group's store has, for questions."""
     if isinstance(result, ItemsAdded):
         return _added(result, me)
     if isinstance(result, ItemUpdated):
@@ -211,7 +240,7 @@ def reply_text(result: ChatResult, me: str = "@Grocery Bot") -> str:
     if isinstance(result, Problem):
         return result.message
     if isinstance(result, QuestionAnswered):
-        return _question_reply(result)
+        return _question_reply(result, found, store_note)
     if isinstance(result, NeedPrices):
         listed = ", ".join(f"**{escape_markdown(name)}**" for name in result.names)
         return (
@@ -293,28 +322,36 @@ def example_answer(item: str) -> str:
 
 
 NO_STORE_YET = (
-    "I can't check what stores have or charge yet (that's coming in a later version), "
+    "I can't check what stores have or charge (whoever runs me hasn't connected a store yet), "
     "so for now I go by what you tell me."
 )
 
 
-def _question_reply(result: QuestionAnswered) -> str:
+def _question_reply(result: QuestionAnswered, found: FindResult | None = None, store_note: str | None = None) -> str:
+    """Answer a question with what we know: the list, last time's price, and the group's store if connected."""
+    store_text = formatting.found(found) if found is not None else (store_note or NO_STORE_YET)
     lines = []
     if result.updated and result.item:
         lines.append(f"Got it: {summary_line(result.item)}")
     name = f"**{escape_markdown(result.item_name)}**" if result.item_name else None
     on_list_price = result.item.item.price_cents if result.item else None
     if result.topic == "store":
-        lines.append(NO_STORE_YET)
+        lines.append(store_text)
     elif result.topic == "price" and name is None:
         lines.append("Which item do you mean? Ask like `how much is milk?`")
     elif result.topic == "price" and on_list_price is not None:
         lines.append(f"{name} is on the list at **{format_cents(on_list_price)}**.")
+        if found is not None:
+            lines.append(store_text)
     elif result.topic == "price" and result.last_price is not None:
         again = " Say **same** to use that price again." if result.still_asking else ""
         lines.append(f"Last time {name} was **{format_cents(result.last_price)}**.{again}")
+        if found is not None:
+            lines.append(store_text)
+    elif result.topic == "price" and found is not None:
+        lines.append(store_text)
     elif result.topic == "price":
-        lines.append(f"I don't know what {name} costs yet: nobody has bought it through me before. {NO_STORE_YET}")
+        lines.append(f"I don't know what {name} costs yet: nobody has bought it through me before. {store_text}")
     else:
         lines.append("Sorry, I can't answer that one.")
     if result.still_asking and result.item:

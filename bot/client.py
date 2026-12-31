@@ -66,7 +66,7 @@ class GroceryBot(discord.Client):
     async def on_message(self, message: discord.Message) -> None:
         """Runs for every message the bot can see; it answers the ones that @mention it."""
         if self.user is not None and chat.is_for_me(message, self.user):
-            await chat.answer(message, self.user, self.chat, self.service, self.reader)
+            await chat.answer(message, self.user, self.chat, self.service, self.reader, self.stores)
 
     async def setup_hook(self) -> None:
         """Runs once after logging in: send our command list to Discord, start the reminder clock."""
