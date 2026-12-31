@@ -1,0 +1,275 @@
+"""Tests for the Discord commands, run through a fake chat (no network needed).
+
+These check what users actually see: the reply text and whether it's private.
+The rules themselves are tested in the core and service tests.
+"""
+
+import asyncio
+
+from conftest import JACKSON, SAM, make_bot
+
+
+def test_every_command_is_valid_for_discord(service):
+    """Builds the exact data sent to Discord on sync; bad names or options would fail here."""
+    bot = make_bot(service)
+    for command in bot.tree.get_commands():
+        payload = command.to_dict(bot.tree)
+        assert payload["name"] and len(payload["description"]) <= 100
+
+
+def test_ping(chat):
+    assert chat.run("ping").text == "pong"
+
+
+# --- Joining ---
+
+
+def test_join_and_join_twice(chat):
+    assert chat.run("join").text == "Welcome, Jackson! The group now has 1 person."
+
+    again = chat.run("join")
+
+    assert again.text == "You're already in the group."
+    assert again.private  # errors are only shown to the person who made them
+
+
+def test_join_as_adds_a_pretend_roommate(chat):
+    chat.run("join")
+
+    reply = chat.run("join-as", name="Sam")
+
+    assert reply.text == "Added pretend roommate Sam (test mode). The group now has 2 people."
+    assert not reply.private
+
+
+def test_join_as_does_not_exist_when_test_mode_is_off(service):
+    assert make_bot(service, test_commands=False).tree.get_command("join-as") is None
+
+
+def test_late_joiner_announcement(chat):
+    chat.run("join")
+    chat.run("add", item="milk, bread")
+
+    reply = chat.run("join", user=SAM)
+
+    assert "Sam is now part of the split for: **milk**, **bread**" in reply.text
+    assert "`/exclude milk Sam`" in reply.text
+
+
+# --- The list ---
+
+
+def test_commands_need_join_first(chat):
+    reply = chat.run("add", item="milk")
+
+    assert reply.text == "You're not in the group yet. Use /join first."
+    assert reply.private
+
+
+def test_add_and_list(chat):
+    chat.run("join")
+    chat.run("join-as", name="Sam")
+
+    assert chat.run("add", item="milk", price="$3.99").text == (
+        "Added **milk** ($3.99) `#1`, split among everyone."
+    )
+    assert chat.run("add", item="chips", split="me").text == (
+        "Added **chips** `#2`, split among Jackson only."
+    )
+
+    listing = chat.run("list").text
+
+    assert "`#1` **milk** · $3.99 · everyone" in listing
+    assert "`#2` **chips** · no price yet · Jackson only" in listing
+    assert "Total so far: **$3.99** · 1 item still needs a price" in listing
+
+
+def test_add_several_items(chat):
+    chat.run("join")
+
+    reply = chat.run("add", item="milk, eggs, bread")
+
+    assert reply.text == "Added 3 items: **milk**, **eggs**, **bread**. Each is split among everyone."
+
+
+def test_add_split_with_names(chat):
+    chat.run("join")
+    chat.run("join-as", name="Sam")
+    chat.run("join-as", name="Alex")
+
+    reply = chat.run("add", item="pizza", split="Sam, alex")
+
+    assert reply.text == "Added **pizza** `#1`, split among Sam and Alex."
+
+
+def test_bad_price_gets_a_helpful_private_error(chat):
+    chat.run("join")
+
+    reply = chat.run("add", item="milk", price="cheap")
+
+    assert reply.text == "'cheap' isn't a price I understand. Try something like 4.29 or $4.29."
+    assert reply.private
+
+
+def test_price_remove_exclude_split(chat):
+    chat.run("join")
+    chat.run("join-as", name="Sam")
+    chat.run("add", item="milk")
+
+    assert chat.run("price", item="milk", amount="3.99").text == "**milk** is now $3.99."
+    assert chat.run("exclude", item="#1", person="Sam").text == (
+        "Left Sam out of **milk**. It's now split among Jackson only."
+    )
+    assert chat.run("split", item="milk", who="everyone").text == "**milk** is now split among everyone."
+    assert chat.run("remove", item="milk").text == "Removed **milk** from the list."
+    assert chat.run("list").text == "The list is empty. Add something with `/add milk`."
+
+
+def test_missing_item_message(chat):
+    chat.run("join")
+
+    reply = chat.run("price", item="milk", amount="3.99")
+
+    assert reply.text == "There's no milk on the list. See what's there with /list."
+
+
+def test_unexpected_errors_get_a_generic_apology(chat, monkeypatch):
+    chat.run("join")
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("database on fire")
+
+    monkeypatch.setattr("services.grocery.GroceryService.shopping_list", broken)
+
+    reply = chat.run("list")
+
+    assert reply.text.startswith("Sorry, something went wrong on my end.")
+    assert "database on fire" not in reply.text  # internal details stay in the console
+    assert reply.private
+
+
+# --- Autocomplete ---
+
+
+def test_item_autocomplete_shows_numbers_and_who_shares(chat):
+    from bot.commands.common import item_autocomplete
+
+    chat.run("join")
+    chat.run("add", item="chips", split="me")
+    chat.run("join", user=SAM)
+    chat.run("add", item="chips", split="me", user=SAM)
+
+    suggest = item_autocomplete(chat.service)
+    choices = asyncio.run(suggest(chat.interaction(JACKSON), "chi"))
+
+    assert [(choice.name, choice.value) for choice in choices] == [
+        ("#1 chips (Jackson only)", "#1"),
+        ("#2 chips (Sam only)", "#2"),
+    ]
+
+
+# --- Paying ---
+
+
+def _jackson_sam_alex_with_milk(chat):
+    chat.run("join")
+    chat.run("join-as", name="Sam")
+    chat.run("join-as", name="Alex")
+    chat.run("add", item="milk", price="10")
+
+
+def test_paid_by_someone_else_shows_who_owes_what(chat):
+    _jackson_sam_alex_with_milk(chat)
+
+    reply = chat.run("paid", by="Sam")
+
+    assert reply.text.splitlines()[:4] == [
+        "🧾 **Sam paid $10.00** for 1 item. The list is now empty.",
+        "• Jackson owes Sam **$3.34**",
+        "• Alex owes Sam **$3.33**",
+        "Sam's own share was $3.33.",
+    ]
+    assert chat.run("list").text == "The list is empty. Add something with `/add milk`."
+
+
+def test_paid_refuses_unpriced_items(chat):
+    chat.run("join")
+    chat.run("add", item="milk")
+
+    reply = chat.run("paid")
+
+    assert reply.text == "Milk has no price yet. Use `/price milk 3.99`."
+    assert reply.private
+
+
+def test_trip_breakdown(chat):
+    _jackson_sam_alex_with_milk(chat)
+    chat.run("paid", by="Sam")
+
+    lines = chat.run("trip").text.splitlines()
+
+    assert lines[0].startswith("🧾 **Last trip:** Sam paid **$10.00** on ")
+    assert lines[1] == "`#1` **milk** · $10.00 · Jackson $3.34, Sam $3.33, Alex $3.33"
+    assert lines[2] == "**Each person's share:** Jackson $3.34 · Sam $3.33 · Alex $3.33"
+    assert lines[3] == "**Owed to Sam:** Jackson $3.34 · Alex $3.33"
+
+
+def test_undo_paid(chat):
+    _jackson_sam_alex_with_milk(chat)
+    chat.run("paid")
+
+    reply = chat.run("undo-paid")
+
+    assert reply.text == "↩️ Undid Jackson's $10.00 payment. 1 item is back on the list and its debts are gone."
+    assert "**milk**" in chat.run("list").text
+
+
+# --- Balances ---
+
+
+def test_balance_and_settle(chat):
+    _jackson_sam_alex_with_milk(chat)
+    chat.run("paid", by="Sam")
+
+    assert chat.run("balance").text.splitlines()[:3] == [
+        "💰 **Who owes whom**",
+        "• Jackson owes Sam **$3.34**",
+        "• Alex owes Sam **$3.33**",
+    ]
+    assert chat.run("settle", person="Sam").text == "✅ Settled up: Jackson paid Sam back $3.34."
+    assert "Jackson" not in chat.run("balance").text
+
+
+def test_settle_when_square_is_a_private_note(chat):
+    chat.run("join")
+    chat.run("join-as", name="Sam")
+
+    reply = chat.run("settle", person="Sam")
+
+    assert reply.text == "You and Sam are already square. Nothing to settle."
+    assert reply.private
+
+
+def test_everyone_square(chat):
+    chat.run("join")
+
+    assert chat.run("balance").text == "✅ Everyone's square. Nobody owes anything."
+
+
+# --- Help ---
+
+
+def test_help_lists_every_command_privately(chat):
+    reply = chat.run("help")
+
+    assert reply.private
+    for command in chat.bot.tree.get_commands():
+        assert f"`/{command.name}`" in reply.text
+    assert len(reply.text) <= 2000
+
+
+def test_every_spec_command_exists(chat):
+    """Spec section 3's command table, plus /join-as in test mode."""
+    spec_commands = {"join", "add", "price", "remove", "list", "paid", "trip", "balance", "settle", "help", "join-as"}
+    registered = {command.name for command in chat.bot.tree.get_commands()}
+    assert spec_commands <= registered

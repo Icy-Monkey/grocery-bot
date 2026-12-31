@@ -1,0 +1,200 @@
+"""Turning service results into Discord message text. No math, no rules:
+anything computed here was already computed by core/ or services/."""
+
+from collections.abc import Mapping, Sequence
+
+from discord.utils import escape_markdown
+
+from core.models import Item, Person, SplitType
+from core.money import format_cents
+from services.grocery import BalanceReport, JoinResult, SettleResult, ShoppingList, TripReport
+
+MAX_MESSAGE_LENGTH = 2000  # Discord's limit for one message
+
+
+def fit_message(text: str) -> str:
+    """Trim a message to Discord's length limit."""
+    if len(text) <= MAX_MESSAGE_LENGTH:
+        return text
+    return text[: MAX_MESSAGE_LENGTH - 2] + " …"
+
+
+def name(person: Person) -> str:
+    """A person's name, safe to put in a message (no accidental **bold** etc.)."""
+    return escape_markdown(person.display_name)
+
+
+def item_name(item: Item) -> str:
+    return escape_markdown(item.name)
+
+
+def names(people: Sequence[Person]) -> str:
+    """'Sam', 'Sam and Alex', or 'Jackson, Sam and Alex'."""
+    parts = [name(person) for person in people]
+    if len(parts) <= 2:
+        return " and ".join(parts)
+    return f"{', '.join(parts[:-1])} and {parts[-1]}"
+
+
+def describe_split(item: Item, people: Mapping[int, Person]) -> str:
+    """'everyone', 'Jackson only', or 'Sam and Alex'."""
+    sharing = [people[person_id] for person_id in item.split_among if person_id in people]
+    covers_everyone = set(item.split_among) == set(people)
+    if covers_everyone and (item.split_type is SplitType.EVERYONE or len(sharing) > 1):
+        return "everyone"
+    if len(sharing) == 1:
+        return f"{name(sharing[0])} only"
+    return names(sharing)
+
+
+def price_text(item: Item) -> str:
+    return format_cents(item.price_cents) if item.price_cents is not None else "no price yet"
+
+
+def item_line(item: Item, people: Mapping[int, Person]) -> str:
+    return f"`#{item.id}` **{item_name(item)}** · {price_text(item)} · {describe_split(item, people)}"
+
+
+# --- Replies for specific commands ---
+
+
+def joined(result: JoinResult, pretend: bool = False) -> str:
+    who = name(result.person)
+    size = f"The group now has {result.group_size} {'person' if result.group_size == 1 else 'people'}."
+    first = f"Added pretend roommate {who} (test mode)." if pretend else f"Welcome, {who}!"
+    lines = [f"{first} {size}"]
+    if result.added_to:
+        item_names = ", ".join(f"**{item_name(item)}**" for item in result.added_to)
+        example = result.added_to[0].name
+        lines.append(
+            f"{who} is now part of the split for: {item_names}. "
+            f"To leave {who} out of one, use `/exclude {example} {result.person.display_name}`."
+        )
+    return "\n".join(lines)
+
+
+def added(items: Sequence[Item], people: Mapping[int, Person]) -> str:
+    split = describe_split(items[0], people)
+    if len(items) == 1:
+        item = items[0]
+        price = f" ({format_cents(item.price_cents)})" if item.price_cents is not None else ""
+        return f"Added **{item_name(item)}**{price} `#{item.id}`, split among {split}."
+    listed = ", ".join(f"**{item_name(item)}**" for item in items)
+    return f"Added {len(items)} items: {listed}. Each is split among {split}."
+
+
+def shopping_list(shopping: ShoppingList) -> str:
+    if not shopping.items:
+        return "The list is empty. Add something with `/add milk`."
+    count = len(shopping.items)
+    lines = [f"🛒 **Grocery list** ({count} item{'s' if count != 1 else ''})"]
+    lines += [item_line(item, shopping.people) for item in shopping.items]
+    footer = f"Total so far: **{format_cents(shopping.total_cents)}**"
+    missing = len(shopping.unpriced)
+    if missing:
+        footer += f" · {missing} item{'s' if missing != 1 else ''} still need{'s' if missing == 1 else ''} a price (`/price`)"
+    lines.append(footer)
+    return "\n".join(lines)
+
+
+def _person(report_people: Mapping[int, Person], person_id: int) -> str:
+    person = report_people.get(person_id)
+    return name(person) if person else "someone who left"
+
+
+def paid(report: TripReport) -> str:
+    trip, people = report.trip, report.people
+    payer = _person(people, trip.paid_by)
+    count = len(trip.items)
+    lines = [
+        f"🧾 **{payer} paid {format_cents(trip.total_cents)}** for {count} "
+        f"item{'s' if count != 1 else ''}. The list is now empty."
+    ]
+    if report.breakdown.debts:
+        lines += [
+            f"• {_person(people, debtor)} owes {payer} **{format_cents(cents)}**"
+            for debtor, cents in report.breakdown.debts.items()
+        ]
+    else:
+        lines.append(f"Nobody owes {payer} anything for this trip.")
+    own_share = report.breakdown.shares.get(trip.paid_by, 0)
+    if own_share:
+        lines.append(f"{payer}'s own share was {format_cents(own_share)}.")
+    lines.append("Details: `/trip` · Running totals: `/balance` · Mistake? `/undo-paid`")
+    return "\n".join(lines)
+
+
+def trip_details(report: TripReport) -> str:
+    trip, people, breakdown = report.trip, report.people, report.breakdown
+    payer = _person(people, trip.paid_by)
+    lines = [
+        f"🧾 **Last trip:** {payer} paid **{format_cents(trip.total_cents)}** "
+        f"on {trip.created_at[:10]}"
+    ]
+    for item in trip.items:
+        shares = ", ".join(
+            f"{_person(people, person_id)} {format_cents(cents)}"
+            for person_id, cents in breakdown.item_shares[item.id].items()
+        )
+        lines.append(f"`#{item.id}` **{item_name(item)}** · {format_cents(item.price_cents)} · {shares}")
+    totals = " · ".join(
+        f"{_person(people, person_id)} {format_cents(cents)}" for person_id, cents in breakdown.shares.items()
+    )
+    lines.append(f"**Each person's share:** {totals}")
+    if breakdown.debts:
+        owed = " · ".join(
+            f"{_person(people, debtor)} {format_cents(cents)}" for debtor, cents in breakdown.debts.items()
+        )
+        lines.append(f"**Owed to {payer}:** {owed}")
+    return "\n".join(lines)
+
+
+def undone(report: TripReport) -> str:
+    payer = _person(report.people, report.trip.paid_by)
+    count = len(report.trip.items)
+    return (
+        f"↩️ Undid {payer}'s {format_cents(report.trip.total_cents)} payment. "
+        f"{count} item{'s are' if count != 1 else ' is'} back on the list and its debts are gone."
+    )
+
+
+def balances(report: BalanceReport) -> str:
+    if not report.balances:
+        return "✅ Everyone's square. Nobody owes anything."
+    lines = ["💰 **Who owes whom**"]
+    lines += [
+        f"• {_person(report.people, balance.debtor_id)} owes "
+        f"{_person(report.people, balance.creditor_id)} **{format_cents(balance.amount_cents)}**"
+        for balance in report.balances
+    ]
+    lines.append("After paying someone back, run `/settle` with their name.")
+    return "\n".join(lines)
+
+
+def settled(result: SettleResult, actor: Person) -> str:
+    other = name(result.other)
+    balance = result.balance
+    if balance is None:
+        return f"✅ You and {other} were even, so I marked your old debts as settled."
+    amount = format_cents(balance.amount_cents)
+    if balance.debtor_id == actor.id:
+        return f"✅ Settled up: {name(actor)} paid {other} back {amount}."
+    return f"✅ Settled up: {other} paid {name(actor)} back {amount}."
+
+
+QUICK_START = (
+    "**Quick start:** 1) everyone runs `/join` · 2) `/add milk` (prices optional) · "
+    "3) whoever shops runs `/paid` · 4) `/balance` shows who owes whom, `/settle` clears it"
+)
+
+
+def help_text(commands: Sequence[tuple[str, str]]) -> str:
+    """The /help message, from (name, description) pairs of every registered command."""
+    lines = ["🛒 **Grocery Bot**", QUICK_START, ""]
+    lines += [f"`/{command}` · {description}" for command, description in commands]
+    lines.append("")
+    lines.append(
+        "Tips: name several items with commas (`/add milk, eggs`). "
+        "In `split`, use `me`, `everyone`, or names (`split:Sam, Alex`)."
+    )
+    return "\n".join(lines)

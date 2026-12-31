@@ -1,0 +1,34 @@
+"""Paying for groceries: /paid, /trip, /undo-paid."""
+
+import discord
+from discord import app_commands
+
+from bot import formatting
+from bot.commands.common import group_and_member, person_autocomplete, send
+from bot.parsing import parse_person
+from services.grocery import GroceryService
+
+
+def register(tree: app_commands.CommandTree, service: GroceryService) -> None:
+    suggest_people = person_autocomplete(service)
+
+    @tree.command(name="paid", description="Record that you bought everything on the list")
+    @app_commands.guild_only()
+    @app_commands.describe(by="Who paid, if not you (a name or @mention)")
+    @app_commands.autocomplete(by=suggest_people)
+    async def paid(interaction: discord.Interaction, by: str | None = None) -> None:
+        group, actor = group_and_member(service, interaction)
+        payer = service.resolve_person(group, parse_person(by, interaction.user.id)) if by else actor
+        await send(interaction, formatting.paid(service.record_payment(group, payer)))
+
+    @tree.command(name="trip", description="Show the breakdown of the last purchase")
+    @app_commands.guild_only()
+    async def trip(interaction: discord.Interaction) -> None:
+        group, _ = group_and_member(service, interaction)
+        await send(interaction, formatting.trip_details(service.last_trip(group)))
+
+    @tree.command(name="undo-paid", description="Undo the last /paid and put its items back on the list")
+    @app_commands.guild_only()
+    async def undo_paid(interaction: discord.Interaction) -> None:
+        group, _ = group_and_member(service, interaction)
+        await send(interaction, formatting.undone(service.undo_last_payment(group)))

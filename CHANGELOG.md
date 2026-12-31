@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to this project, newest first.
+
+## [Unreleased]
+
+Version 1 is feature-complete. It becomes v1.0 after every command has been
+checked by hand in Discord (spec section 12).
+
+### Added
+- `/help`, built automatically from the registered commands, with a quick start.
+- README: full setup from scratch, every command, troubleshooting, and how to
+  add features.
+- An architecture test that fails if a layer imports something it shouldn't.
+- Balances: `/balance` nets debts per pair of people across all trips;
+  `/settle` marks everything between you and someone as paid back.
+- Paying: `/paid` (or `/paid by:Sam`) records a trip and who owes the payer,
+  `/trip` shows its breakdown, `/undo-paid` reverses an accidental `/paid`.
+  Splits are exact to the cent.
+- Shopping list: `/add` (several items at once, optional price and split),
+  `/remove`, `/price`, `/list`, `/exclude`, `/split`, with item and person
+  autocomplete. Late joiners are added to "everyone" items and told which.
+- Friendly error messages, shown only to the person who ran the command.
+- SQLite database with all six tables, created by numbered migrations.
+- `/join` adds you to the group. Members are saved and survive restarts.
+- `/join-as <name>` adds a pretend roommate for testing alone. Only available
+  when `ENABLE_TEST_COMMANDS=true` in `.env`.
+- The bot connects to Discord and answers `/ping` with "pong". Start it with
+  `python3 -m bot`.
+- Project skeleton: `bot/`, `core/`, `storage/` and `tests/` folders, the v1
+  spec, design decision notes, and a config loader that reads `.env`.

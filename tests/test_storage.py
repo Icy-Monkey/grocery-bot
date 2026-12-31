@@ -1,0 +1,234 @@
+"""Tests for storage/: migrations, groups and people. Each test uses a temporary database."""
+
+import sqlite3
+
+import pytest
+
+from core.models import SplitType
+from storage.database import connect, migrate, schema_version
+from storage.store import Storage
+
+GUILD_ID = 111222333444555666  # a made-up Discord server ID
+USER_ID = 999888777666555444  # a made-up Discord user ID
+
+
+# --- Migrations ---
+
+
+def test_migrate_creates_all_tables(db_path):
+    connection = connect(db_path)
+    migrate(connection)
+
+    tables = {
+        row["name"]
+        for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    assert {"groups", "people", "items", "item_splits", "trips", "debts"} <= tables
+    assert schema_version(connection) == 1
+
+
+def test_migrate_twice_changes_nothing(db_path):
+    connection = connect(db_path)
+    migrate(connection)
+    migrate(connection)  # would crash with "table already exists" if it reran 001
+
+    assert schema_version(connection) == 1
+
+
+def test_failed_migration_changes_nothing(db_path, tmp_path, monkeypatch):
+    migrations = tmp_path / "migrations"
+    migrations.mkdir()
+    (migrations / "001_good_then_bad.sql").write_text(
+        "CREATE TABLE fruit (id INTEGER);\n"
+        "THIS IS NOT VALID SQL;\n"
+    )
+    monkeypatch.setattr("storage.database.MIGRATIONS_DIR", migrations)
+    connection = connect(db_path)
+
+    with pytest.raises(sqlite3.Error):
+        migrate(connection)
+
+    tables = [row["name"] for row in connection.execute("SELECT name FROM sqlite_master")]
+    assert tables == []  # the fruit table was rolled back too
+    assert schema_version(connection) == 0
+
+
+def test_foreign_keys_are_enforced(storage):
+    with pytest.raises(sqlite3.IntegrityError):
+        storage.add_person(group_id=12345, display_name="Nobody")  # no such group
+
+
+# --- Groups ---
+
+
+def test_same_server_always_gets_same_group(storage):
+    first = storage.get_or_create_group(GUILD_ID)
+    second = storage.get_or_create_group(GUILD_ID)
+
+    assert first == second
+
+
+# --- People ---
+
+
+def test_add_and_find_person(storage):
+    group = storage.get_or_create_group(GUILD_ID)
+    added = storage.add_person(group, "Jackson", USER_ID)
+
+    assert storage.find_person_by_discord_id(group, USER_ID) == added
+    assert storage.find_person_by_name(group, "jackson") == added  # case doesn't matter
+    assert not added.is_pretend
+
+
+def test_same_discord_user_cannot_join_twice(storage):
+    group = storage.get_or_create_group(GUILD_ID)
+    storage.add_person(group, "Jackson", USER_ID)
+
+    with pytest.raises(sqlite3.IntegrityError):
+        storage.add_person(group, "Jackson again", USER_ID)
+
+
+def test_many_pretend_people_allowed(storage):
+    group = storage.get_or_create_group(GUILD_ID)
+    sam = storage.add_person(group, "Sam")
+    alex = storage.add_person(group, "Alex")
+
+    assert sam.is_pretend and alex.is_pretend
+    assert storage.list_people(group) == [sam, alex]  # in the order they joined
+
+
+def test_people_survive_a_restart(db_path):
+    """Spec task 3's 'done when': people are still there after the bot restarts."""
+    first_run = Storage.open(db_path)
+    group = first_run.get_or_create_group(GUILD_ID)
+    jackson = first_run.add_person(group, "Jackson", USER_ID)
+    first_run.close()
+
+    second_run = Storage.open(db_path)  # like starting the bot again
+
+    assert second_run.list_people(group) == [jackson]
+    second_run.close()
+
+
+# --- Items ---
+
+
+@pytest.fixture
+def group_with_people(storage):
+    """A group with Jackson (real) and Sam (pretend). Returns (group, jackson, sam)."""
+    group = storage.get_or_create_group(GUILD_ID)
+    jackson = storage.add_person(group, "Jackson", USER_ID)
+    sam = storage.add_person(group, "Sam")
+    return group, jackson, sam
+
+
+def test_add_item_and_read_it_back(storage, group_with_people):
+    group, jackson, sam = group_with_people
+
+    milk = storage.add_item(group, "milk", 399, SplitType.EVERYONE, jackson.id, [jackson.id, sam.id])
+
+    assert milk.name == "milk"
+    assert milk.price_cents == 399
+    assert milk.split_among == (jackson.id, sam.id)
+    assert storage.open_items(group) == [milk]
+
+
+def test_item_price_can_start_empty_and_be_set(storage, group_with_people):
+    group, jackson, _ = group_with_people
+    eggs = storage.add_item(group, "eggs", None, SplitType.ME, jackson.id, [jackson.id])
+
+    storage.set_item_price(eggs.id, 429)
+
+    assert storage.get_item(eggs.id).price_cents == 429
+
+
+def test_remove_item_also_removes_its_splits(storage, group_with_people):
+    group, jackson, sam = group_with_people
+    chips = storage.add_item(group, "chips", None, SplitType.ME, jackson.id, [jackson.id])
+
+    storage.remove_item(chips.id)
+
+    assert storage.open_items(group) == []
+    leftover = storage._connection.execute("SELECT COUNT(*) FROM item_splits").fetchone()[0]
+    assert leftover == 0
+
+
+def test_late_joiner_is_added_only_to_everyone_items(storage, group_with_people):
+    group, jackson, sam = group_with_people
+    milk = storage.add_item(group, "milk", None, SplitType.EVERYONE, jackson.id, [jackson.id, sam.id])
+    storage.add_item(group, "chips", None, SplitType.ME, jackson.id, [jackson.id])
+    alex = storage.add_person(group, "Alex")
+
+    added_to = storage.add_to_everyone_items(group, alex.id)
+
+    assert [item.id for item in added_to] == [milk.id]
+    assert storage.get_item(milk.id).split_among == (jackson.id, sam.id, alex.id)
+
+
+def test_change_and_shrink_a_split(storage, group_with_people):
+    group, jackson, sam = group_with_people
+    pizza = storage.add_item(group, "pizza", None, SplitType.EVERYONE, jackson.id, [jackson.id, sam.id])
+
+    storage.remove_from_split(pizza.id, sam.id)
+    assert storage.get_item(pizza.id).split_among == (jackson.id,)
+
+    storage.set_item_split(pizza.id, SplitType.PEOPLE, [sam.id])
+    changed = storage.get_item(pizza.id)
+    assert changed.split_type is SplitType.PEOPLE
+    assert changed.split_among == (sam.id,)
+
+
+def test_database_refuses_bad_prices(storage, group_with_people):
+    group, jackson, _ = group_with_people
+    with pytest.raises(sqlite3.IntegrityError):
+        storage.add_item(group, "free?", 0, SplitType.ME, jackson.id, [jackson.id])
+
+
+# --- Trips and debts ---
+
+
+def test_create_trip_takes_items_off_the_list_and_saves_debts(storage, group_with_people):
+    group, jackson, sam = group_with_people
+    milk = storage.add_item(group, "milk", 1000, SplitType.EVERYONE, jackson.id, [jackson.id, sam.id])
+
+    trip = storage.create_trip(group, sam.id, 1000, [milk.id], {jackson.id: 500})
+
+    assert storage.open_items(group) == []
+    assert [item.id for item in trip.items] == [milk.id]
+    assert [(d.debtor_id, d.creditor_id, d.amount_cents) for d in trip.debts] == [(jackson.id, sam.id, 500)]
+    assert storage.last_trip(group) == trip
+
+
+def test_delete_trip_puts_items_back(storage, group_with_people):
+    group, jackson, sam = group_with_people
+    milk = storage.add_item(group, "milk", 1000, SplitType.EVERYONE, jackson.id, [jackson.id, sam.id])
+    trip = storage.create_trip(group, sam.id, 1000, [milk.id], {jackson.id: 500})
+
+    storage.delete_trip(trip.id)
+
+    assert [item.id for item in storage.open_items(group)] == [milk.id]
+    assert storage.last_trip(group) is None
+    assert storage.unsettled_debts(group) == []
+
+
+def test_settle_marks_debts_both_ways_only_between_the_two(storage, group_with_people):
+    group, jackson, sam = group_with_people
+    alex = storage.add_person(group, "Alex")
+    milk = storage.add_item(group, "milk", 900, SplitType.EVERYONE, jackson.id, [jackson.id, sam.id, alex.id])
+    storage.create_trip(group, sam.id, 900, [milk.id], {jackson.id: 300, alex.id: 300})
+    eggs = storage.add_item(group, "eggs", 400, SplitType.PEOPLE, jackson.id, [sam.id])
+    storage.create_trip(group, jackson.id, 400, [eggs.id], {sam.id: 400})
+
+    marked = storage.settle_debts_between(group, jackson.id, sam.id)
+
+    assert marked == 2  # Jackson -> Sam and Sam -> Jackson
+    remaining = storage.unsettled_debts(group)
+    assert [(d.debtor_id, d.creditor_id) for d in remaining] == [(alex.id, sam.id)]
+
+
+def test_database_refuses_a_debt_to_yourself(storage, group_with_people):
+    group, jackson, _ = group_with_people
+    milk = storage.add_item(group, "milk", 100, SplitType.ME, jackson.id, [jackson.id])
+    with pytest.raises(sqlite3.IntegrityError):
+        storage.create_trip(group, jackson.id, 100, [milk.id], {jackson.id: 100})
+    assert storage.last_trip(group) is None  # the failed trip was rolled back completely
