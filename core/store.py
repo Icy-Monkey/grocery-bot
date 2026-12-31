@@ -83,6 +83,9 @@ def product_from_json(data: object) -> StoreProduct | None:
     items = data.get("items") or [{}]
     item = items[0] if isinstance(items[0], dict) else {}
     price = item.get("price") or {}
+    regular, promo = dollars_to_cents(price.get("regular")), dollars_to_cents(price.get("promo"))
+    if regular is not None and promo is not None and promo >= regular:
+        promo = None  # Kroger repeats the regular price as "promo" when there's no sale
     aisle = _aisle(data.get("aisleLocations") or [])
     return StoreProduct(
         product_id=str(data["productId"]),
@@ -90,8 +93,8 @@ def product_from_json(data: object) -> StoreProduct | None:
         description=_plain(str(data.get("description", ""))),
         brand=_plain(str(data.get("brand", ""))),
         size=str(item.get("size", "")),
-        price_cents=dollars_to_cents(price.get("regular")),
-        sale_cents=dollars_to_cents(price.get("promo")),
+        price_cents=regular,
+        sale_cents=promo,
         aisle=aisle,
         stock=(item.get("inventory") or {}).get("stockLevel"),
     )
@@ -118,15 +121,21 @@ def chain_word(text: str) -> str | None:
     return CHAINS.get(" ".join(text.lower().split()))
 
 
+# Words that make a product a different kind of thing: "1% milk" shouldn't pick chocolate milk.
+_FLAVOURS = {"chocolate", "strawberry", "vanilla", "banana", "coffee", "flavored", "flavoured", "caramel", "mocha"}
+
+
 def best_matches(products: list[StoreProduct], item: str, limit: int = 3) -> list[StoreProduct]:
     """The products most like what's on the list: all of the item's words in the description first,
-    then in stock, then cheaper. 'Lactaid 2% milk' prefers Lactaid; 'milk' takes the cheapest milk."""
+    then no flavour you didn't ask for, then in stock, then cheaper.
+    'Lactaid 2% milk' prefers Lactaid; 'milk' takes the cheapest plain milk."""
     words = [word for word in re.findall(r"[\w%']+", re.sub(r"\([^)]*\)", " ", item.lower())) if len(word) > 1]
 
     def score(product: StoreProduct) -> tuple:
         text = f"{product.brand} {product.description}".lower()
         found = sum(1 for word in words if word in text)
+        flavoured = any(flavour in text and flavour not in words for flavour in _FLAVOURS)
         price = product.best_price_cents
-        return (-found, product.out_of_stock, price is None, price or 0)
+        return (-found, flavoured, product.out_of_stock, price is None, price or 0)
 
     return sorted(products, key=score)[:limit]

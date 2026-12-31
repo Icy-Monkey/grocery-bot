@@ -94,3 +94,29 @@ def test_best_matches_skip_out_of_stock_when_possible():
 def test_best_matches_ignore_the_amount_in_the_name():
     products = [product("Large Eggs 12 ct"), product("Egg Noodles")]
     assert best_matches(products, "eggs (dozen)")[0].description == "Large Eggs 12 ct"
+
+
+# From real Kroger replies (QFC University Village, Dec 2026).
+
+def test_promo_equal_to_regular_is_not_a_sale():
+    data = {"productId": "0001111041743", "description": "QFC 1% Lowfat Milk Half Gallon",
+            "items": [{"size": "1/2 gal", "price": {"regular": 2.89, "promo": 2.89}}]}
+    product = product_from_json(data)
+    assert (product.price_cents, product.sale_cents) == (289, None)
+
+
+def test_promo_above_regular_is_ignored():
+    data = {"productId": "1", "items": [{"price": {"regular": 2.89, "promo": 3.50}}]}
+    assert product_from_json(data).sale_cents is None
+
+
+def _milk(description, price, stock="HIGH"):
+    return StoreProduct(description, "", description, description.split()[0], "", price, None, "Aisle 100", stock)
+
+
+def test_plain_milk_beats_chocolate_milk():
+    products = [_milk("Kroger 1% Lowfat Chocolate Milk Half Gallon", 309),
+                _milk("Darigold Ultra-Pasteurized 1% Milk", 379),
+                _milk("QFC 1% Lowfat Milk Half Gallon", 289)]
+    assert [p.brand for p in best_matches(products, "1% milk")] == ["QFC", "Darigold", "Kroger"]
+    assert best_matches(products, "chocolate milk")[0].brand == "Kroger"  # unless you ask for it
