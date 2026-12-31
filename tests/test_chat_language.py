@@ -8,6 +8,7 @@ change the patterns in core/chat.py until it passes.
 import pytest
 
 from core.chat import (
+    Rename,
     VagueAdd,
     AddItems,
     ChangeSplit,
@@ -293,4 +294,17 @@ def test_brand_words_join_the_name():
     ("add some groceries", VagueAdd()),
 ])
 def test_adding_with_amounts_prices_and_people(text, intent):
+    assert understand(text) == intent
+
+
+@pytest.mark.parametrize("text, intent", [
+    ("rename milk to oat milk", Rename("milk", "oat milk")),
+    ("change the milk to almond milk", Rename("milk", "almond milk")),
+    ("oops i meant almond milk", Rename(None, "almond milk")),
+    ("change the milk to just me", ChangeSplit("milk", "me")),
+    ("change milk to 4.99", SetPrice("milk", 499)),
+    ("make it 5 dollars", SetPrice("it", 500)),
+    ("wait no, milk is 3.99", SetPrice("milk", 399)),
+])
+def test_corrections(text, intent):
     assert understand(text) == intent

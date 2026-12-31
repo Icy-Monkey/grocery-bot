@@ -25,6 +25,7 @@ from core.chat import (
     NotUnderstood,
     RecordPayment,
     RemoveItems,
+    Rename,
     SetPrice,
     ShowBalances,
     ShowList,
@@ -74,6 +75,12 @@ class ItemsAdded:
 class ItemUpdated:
     item: ItemSummary
     changed: bool = True  # False: they said "any"/"skip", so it stays as it was
+
+
+@dataclass(frozen=True)
+class ItemRenamed:
+    old_name: str
+    item: ItemSummary
 
 
 @dataclass(frozen=True)
@@ -182,7 +189,7 @@ class Problem:
 ChatResult = (
     ItemsAdded | ItemUpdated | ItemsRemoved | PriceSet | SplitChanged | ListShown | BalancesShown | ConfirmPayment
     | PaymentRecorded | ConfirmGuess | ConfirmAddWithPrice | Joined | Declined | NeedAnswer | Understood | Problem
-    | QuestionAnswered | NeedItems
+    | QuestionAnswered | NeedItems | ItemRenamed
 )
 
 
@@ -276,6 +283,8 @@ class ChatService:
         self._parse_split = parse_split  # the bot's parser: it knows Discord's <@123> mentions
         self._clock = clock
         self._waiting: dict[tuple[int, int], _AskedAboutItem | _AskedYesNo | _AskedForItems] = {}
+        # The item each person last added or changed, for "it's 4.99" or "I meant almond milk".
+        self._last_item: dict[tuple[int, int], tuple[int, datetime]] = {}
 
     def needs_reading(self, group_id: int, discord_user_id: int, text: str) -> bool:
         """True if an AI model's reading of this message could help, so it's worth asking one.
@@ -345,7 +354,10 @@ class ChatService:
 
         actor = self._grocery.require_member(group_id, user_id, display_name)
         if isinstance(intent, (SetPrice, ChangeSplit)) and refers_back(intent.name):
-            return Problem(f"Which item do you mean? Say it like \"milk is 4.99\" or \"the chips are for me\".")
+            return self._change(key, actor, self._last_item_of(key), intent)
+        if isinstance(intent, Rename):
+            item = self._last_item_of(key) if intent.old is None else self._grocery.find_open_item(group_id, actor, intent.old)
+            return self._change(key, actor, item, intent)
         if isinstance(intent, ShowList):
             return ListShown(self._grocery.shopping_list(group_id))
         if isinstance(intent, ShowBalances):
@@ -365,8 +377,31 @@ class ChatService:
             return self._question(group_id, intent)
         if isinstance(intent, ChangeSplit):
             item = self._grocery.change_split(group_id, actor, intent.name, self._parse_split(intent.split_text))
-            return SplitChanged(self._summary(group_id, item))
+            return SplitChanged(self._summary(group_id, item, key))
         raise AssertionError(f"Unhandled intent: {intent}")
+
+    def _last_item_of(self, key: tuple[int, int]) -> Item:
+        """The item this person just worked on (in the last 15 minutes)."""
+        last = self._last_item.get(key)
+        if last is None or self._clock() - last[1] > EXPIRES:
+            raise GroceryError('Which item do you mean? Say it like "milk is 4.99" or "rename milk to oat milk".')
+        return self._grocery.open_item(key[0], last[0])
+
+    def _change(self, key: tuple[int, int], actor: Person, item: Item, intent: SetPrice | ChangeSplit | Rename) -> ChatResult:
+        """Change one known item: its price, split or name."""
+        group_id = key[0]
+        if isinstance(intent, Rename):
+            renamed = self._grocery.rename_item(group_id, item.id, intent.new)
+            return ItemRenamed(item.name, self._summary(group_id, renamed, key))
+        if isinstance(intent, ChangeSplit):
+            changed = self._grocery.change_split_by_id(group_id, actor, item.id, self._parse_split(intent.split_text))
+            return SplitChanged(self._summary(group_id, changed, key))
+        price = intent.price_cents
+        if price is None:
+            price = self._grocery.shopping_list(group_id).last_price(item)
+            if price is None:
+                raise GroceryError(f"I don't know what {item.name} cost before. Tell me a price, like 4.99.")
+        return PriceSet(self._summary(group_id, self._grocery.set_price_by_id(group_id, item.id, price), key))
 
     def _add(self, key: tuple[int, int], actor: Person, intent: AddItems) -> ItemsAdded:
         group_id = key[0]
@@ -382,6 +417,8 @@ class ChatService:
         summaries = tuple(self._summary(group_id, item) for item in items)
         missing_price = intent.price_cents is None
         missing_split = intent.split_text is None
+        if len(items) == 1:
+            self._last_item[key] = (items[0].id, self._clock())
         if len(items) == 1 and (missing_price or missing_split):
             # Added already (so nothing is lost if nobody answers); ask to fill in the rest.
             self._waiting[key] = _AskedAboutItem(items[0].id, items[0].name, self._clock())
@@ -413,7 +450,7 @@ class ChatService:
             item = self._grocery.set_price_to_last(group_id, actor, intent.name)
         else:
             item = self._grocery.set_price(group_id, actor, intent.name, intent.price_cents)
-        return PriceSet(self._summary(group_id, item))
+        return PriceSet(self._summary(group_id, item, key))
 
     def _question(self, group_id: int, question: AskedQuestion) -> QuestionAnswered:
         shopping = self._grocery.shopping_list(group_id)
@@ -482,7 +519,10 @@ class ChatService:
             item = self._grocery.change_split_by_id(group_id, actor, item.id, split)
         return self._summary(group_id, item)
 
-    def _summary(self, group_id: int, item: Item) -> ItemSummary:
+    def _summary(self, group_id: int, item: Item, key: tuple[int, int] | None = None) -> ItemSummary:
+        """Facts to repeat back about an item. With key: also remember it as this person's last item."""
+        if key is not None:
+            self._last_item[key] = (item.id, self._clock())
         shopping = self._grocery.shopping_list(group_id)
         shares = item_shares(item) if item.price_cents is not None else None
         return ItemSummary(item, shopping.people, shares, shopping.last_price(item))

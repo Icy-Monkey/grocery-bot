@@ -31,6 +31,14 @@ class AddItems:
 
 
 @dataclass(frozen=True)
+class Rename:
+    """'rename milk to oat milk'; old=None: 'I meant almond milk' (the item they were just talking about)."""
+
+    old: str | None
+    new: str
+
+
+@dataclass(frozen=True)
 class VagueAdd:
     """'we need stuff for tacos': the bot asks which items."""
 
@@ -99,7 +107,7 @@ class AskedQuestion:
 
 Intent = (
     AddItems | RemoveItems | SetPrice | ChangeSplit | ShowList | ShowBalances | RecordPayment | Join | Help
-    | Greeting | Thanks | AskedQuestion | VagueAdd
+    | Greeting | Thanks | AskedQuestion | VagueAdd | Rename
 )
 
 
@@ -130,7 +138,8 @@ _FILLER_START = re.compile(
     r"^(?:hey|hi|hello|yo|ok|okay|so|um+|uh+|oh|please|pls|plz|@?(?:grocery\s*)?bot|hey\s+@?bot)\b[\s,!.:]*"
     r"|^(?:can|could|would|will)\s+(?:you|u|ya|you\s+please|u\s+pls)\s+(?:please\s+|pls\s+|plz\s+)?"
     r"|^(?:i\s+want\s+(?:you\s+)?to|i\s+need\s+you\s+to|i'?d\s+like\s+(?:you\s+)?to|go\s+ahead\s+and|let'?s|lets)\s+"
-    r"|^(?:pls|plz|please)\s+",
+    r"|^(?:pls|plz|please)\s+"
+    r"|^(?:(?:wait|actually|oops|whoops|sorry|my\s+bad)\b|(?:no|nah|nope),)[\s,]*(?=\S)",
     I,
 )
 _POLITE_END = r"[\s,]+(?:please|pls|plz|thanks|thank\s+you|thx|ty|real\s+quick|rq|asap|rn|lol|thx\s+bot|bro|man)$"
@@ -300,6 +309,8 @@ def understand(text: str) -> Intent | NotUnderstood:
         add = read_add(match.group("rest") or match.group("rest2") or match.group("rest3"))
         if add is not None:
             return add
+    if correction := _correction(message):
+        return correction
     if match := _SPLIT_ITEM.match(message):
         if match.group("item"):
             how = match.group("how")
@@ -316,6 +327,37 @@ def understand(text: str) -> Intent | NotUnderstood:
     if (topic := question_topic(message)) and (text.strip().endswith("?") or QUESTION_WORDS.match(message)):
         return AskedQuestion(topic, _question_item(message))
     return NotUnderstood(_guess(message))
+
+
+_RENAME = re.compile(
+    r"^(?:rename|change|switch|swap|replace|make|call)\s+(?:the\s+)?(?P<old>.+?)\s+(?:to|into|with|as)\s+(?P<new>.+)$", I
+)
+_MEANT = re.compile(
+    r"^(?:i\s+meant|i\s+mean|meant|make\s+(?:it|that)|change\s+(?:it|that)\s+to|it\s+should\s+be|should\s+be|"
+    r"(?:it'?s|its|it\s+is)\s+actually)\s+(?P<new>.+)$",
+    I,
+)
+
+
+def _correction(message: str) -> Intent | None:
+    """'rename milk to oat milk', 'change the milk to just me', 'i meant almond milk', 'make it 5'."""
+    if match := _RENAME.match(message):
+        old, new = _tidy_name(match.group("old")), match.group("new").strip()
+    elif match := _MEANT.match(message):
+        old, new = "it", match.group("new").strip()
+    else:
+        return None
+    if _PRICE_TEXT.match(new):
+        return SetPrice(old, _price(new))
+    if _SAME_PRICE.match(new):
+        return SetPrice(old, None)
+    rest, split = _split_in(new)
+    if split and not rest.strip(" ,"):
+        return ChangeSplit(old, split)
+    name = item_name_with_amount(new)
+    if not name or not old:
+        return None
+    return Rename(None if refers_back(old) else old, name)
 
 
 _STORE_TOPIC = re.compile(
@@ -582,7 +624,8 @@ _ANY_BRAND = re.compile(r"\b(?:any|no|whatever|whichever|generic|store)\s+(?:bra
 
 def refers_back(name: str) -> bool:
     """'it', 'that', 'those': the item being talked about, not a new one."""
-    return name.casefold() in {"it", "that", "this", "them", "those", "these", "that one", "this one"}
+    return name.casefold() in {"it", "that", "this", "them", "those", "these", "that one", "this one",
+                               "it's", "its", "it is", "that's", "thats", "they're", "theyre"}
 
 
 def yes_or_no(text: str) -> bool | None:

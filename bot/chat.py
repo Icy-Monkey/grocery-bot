@@ -27,6 +27,7 @@ from services.chat import (
     Declined,
     ItemsAdded,
     ItemSummary,
+    ItemRenamed,
     ItemsRemoved,
     ItemUpdated,
     Joined,
@@ -158,6 +159,8 @@ def reply_text(result: ChatResult, me: str = "@Grocery Bot") -> str:
     if isinstance(result, ItemUpdated):
         lead = "Got it! Updated" if result.changed else "Okay, leaving it as is"
         return f"{lead}: {summary_line(result.item)}"
+    if isinstance(result, ItemRenamed):
+        return f"Renamed **{escape_markdown(result.old_name)}**: {summary_line(result.item)}"
     if isinstance(result, PriceSet):
         return f"Price set: {summary_line(result.item)}"
     if isinstance(result, SplitChanged):

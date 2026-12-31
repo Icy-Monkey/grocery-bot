@@ -16,6 +16,7 @@ from services.chat import (
     ConfirmPayment,
     Declined,
     ItemsAdded,
+    ItemRenamed,
     ItemsRemoved,
     ItemUpdated,
     Joined,
@@ -432,3 +433,29 @@ def test_the_ai_writing_dozen_eggs_keeps_eggs_dozen(chat, service, group):
 
 def test_what_do_we_have_so_far_shows_the_list(chat, group):
     assert isinstance(say(chat, group, "what do we have so far"), ListShown)
+
+
+# --- Corrections ---
+
+
+def test_rename_and_i_meant(chat, service, group):
+    say(chat, group, "add milk for 4.99 split evenly")
+    renamed = say(chat, group, "rename milk to oat milk")
+    assert isinstance(renamed, ItemRenamed) and renamed.old_name == "milk"
+    say(chat, group, "oops i meant almond milk")
+    [milk] = open_items(service, group)
+    assert (milk.name, milk.price_cents) == ("almond milk", 499)
+
+
+def test_it_means_the_last_item_you_worked_on(chat, service, group):
+    say(chat, group, "add bread for 3 split evenly")
+    assert isinstance(say(chat, group, "make it 3.50"), PriceSet)
+    assert isinstance(say(chat, group, "actually it's just for me"), SplitChanged)
+    [bread] = open_items(service, group)
+    assert (bread.price_cents, bread.split_type) == (350, SplitType.ME)
+
+
+def test_it_is_per_person(chat, service, group):
+    say(chat, group, "add bread for 3 split evenly")
+    problem = say(chat, group, "make it 5", account=SAM_ACCOUNT, name="Sam")
+    assert isinstance(problem, Problem) and "Which item" in problem.message
