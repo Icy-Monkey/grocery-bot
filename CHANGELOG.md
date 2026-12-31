@@ -2,6 +2,32 @@
 
 All notable changes to this project, newest first.
 
+## [v1.5] Chat that copes with real messages
+
+From trying v1.4 in Discord and three rounds of test conversations.
+
+### Changed
+- Answers are read part by part: "it will be for me, and do they have one
+  percent?" gives 1% milk, just for you, plus an honest "I can't check stores
+  yet". Number words ("five dollars", "two fifty", "one percent"), hedges
+  ("around 9 bucks"), units ("4.99 per gallon") and "idk" all work.
+- Questions: "how much is it usually?" gives last time's price; store and
+  size questions get "I can't check stores yet" instead of a misread.
+- Adding: amounts stay in the name ("eggs (dozen)"), a price per item, "stuff
+  for tacos" asks which items, "for sam and alex" splits.
+- Corrections: "rename milk to oat milk", "oops I meant almond milk", and
+  "it" means the item you last worked on.
+- Paying: "I paid" asks for missing prices one by one; "i paid sam back" and
+  "i venmoed sam $5" record paybacks (after a yes).
+- Small talk, "who's paying this time?" (whoever owes the most), shorter
+  "I don't understand" replies.
+- Item names are found more loosely everywhere, slash commands included:
+  "spinach" finds "spinach (1 bag)", "milk" finds "Lactaid 2% milk".
+
+### Fixed
+- A too-big price crashed the chat instead of getting a friendly reply.
+- The AI could turn "is it cheaper at walmart" into showing balances.
+
 ## [v1.4] Talk to the bot
 
 ### Added

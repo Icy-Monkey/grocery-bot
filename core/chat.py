@@ -257,6 +257,7 @@ _LIST = re.compile(
     r"|^(?:what'?s|whats|what\s+is|what\s+are|what\s+all\s+is)\b.*\b(?:list|cart|basket|need(?:ed)?)\b"
     r"|^what\s+(?:do|should|else\s+do)\s+(?:we|i)\s+(?:need|have\s+to\s+(?:get|buy)|buy|get)\b"
     r"|^what\s+we\s+need$|^(?:list|cart)\s+please$"
+    r"|^(?:anything\s+else|is\s+there\s+anything|do\s+we\s+need\s+anything|need\s+anything)\b(?:.*\bneed)?"
     r"|^(?:what'?s|what\s+is)\s+the\s+total\b|^how\s+much\s+(?:is|does|do)\s+(?:everything|it\s+all|all\s+of\s+it|"
     r"the\s+(?:whole\s+)?list|the\s+total|we\s+have)\b|^total$|^(?:the\s+)?total\s+so\s+far$"
     r"|^what\s+(?:do|did)\s+(?:we|i)\s+(?:have|got)\b|^what(?:'s|\s+is)\s+on\s+(?:there|it)\b|^what\s+have\s+we\s+got\b",

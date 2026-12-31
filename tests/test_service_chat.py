@@ -575,3 +575,8 @@ def test_split_three_ways_while_asked_about_another_item(chat, service, group):
     assert isinstance(say(chat, group, "split the wine three ways"), SplitChanged)
     wine, chips = open_items(service, group)
     assert (wine.split_type, chips.name) == (SplitType.EVERYONE, "chips")
+
+
+def test_anything_else_we_need_shows_the_list(chat, group):
+    for text in ("anything else we need?", "do we need anything"):
+        assert isinstance(say(chat, group, text), ListShown), text
