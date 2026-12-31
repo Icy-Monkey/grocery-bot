@@ -32,9 +32,22 @@ class FakeKroger(BaseHTTPRequestHandler):
     api_body: bytes | None = None  # if set, GETs get exactly these bytes
     token_reply: object = None  # if set, the token reply instead of a normal one
 
+    cart: list = []  # what was PUT into the shopper's cart
+    shopper_tokens = {"shopper-1"}  # access tokens the cart accepts
+
     def do_POST(self):
         body = urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
         FakeKroger.requests.append(("POST", self.path, self.headers.get("Authorization"), body))
+        grant = body.get("grant_type", [""])[0]
+        if grant == "authorization_code":
+            if body.get("code") != ["good-code"]:
+                return self._send(400, {"error": "invalid_grant"})
+            return self._send(200, {"access_token": "shopper-1", "refresh_token": "refresh-1", "expires_in": 1800})
+        if grant == "refresh_token":
+            if body.get("refresh_token") != ["refresh-1"]:
+                return self._send(400, {"error": "invalid_grant"})
+            FakeKroger.shopper_tokens.add("shopper-2")
+            return self._send(200, {"access_token": "shopper-2", "expires_in": 1800})  # no new refresh token
         reply = FakeKroger.token_reply
         if reply is None:
             reply = {"access_token": f"token-{sum(r[0] == 'POST' for r in FakeKroger.requests)}", "expires_in": 1800}
@@ -48,6 +61,14 @@ class FakeKroger(BaseHTTPRequestHandler):
             self._send_bytes(status, FakeKroger.api_body)
             return
         self._send(status, LOCATIONS if path.endswith("/locations") else PRODUCTS)
+
+    def do_PUT(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode())
+        FakeKroger.requests.append(("PUT", self.path, self.headers.get("Authorization"), body))
+        if self.headers.get("Authorization", "").removeprefix("Bearer ") not in FakeKroger.shopper_tokens:
+            return self._send(401, {"error": "unauthorized"})
+        FakeKroger.cart.extend(body["items"])
+        self._send_bytes(204, b"")
 
     def _send(self, status, data):
         self._send_bytes(status, json.dumps(data).encode())
@@ -77,6 +98,7 @@ def kroger():
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()  # quick shutdown
     FakeKroger.requests, FakeKroger.token_status, FakeKroger.api_status = [], 200, 200
     FakeKroger.api_statuses, FakeKroger.api_body, FakeKroger.token_reply = [], None, None
+    FakeKroger.cart, FakeKroger.shopper_tokens = [], {"shopper-1"}
     clock = Clock()
     yield KrogerClient("my-id", "my-secret", f"http://127.0.0.1:{server.server_port}/v1", clock=clock), clock
     server.shutdown()
@@ -197,3 +219,63 @@ def test_lookups_at_the_same_time_share_one_login(kroger):
     with ThreadPoolExecutor(max_workers=5) as pool:
         list(pool.map(lambda term: client.search(term, "1"), ["milk", "eggs", "bread", "rice", "salsa"]))
     assert sum(r[0] == "POST" for r in FakeKroger.requests) == 1
+
+
+# --- A shopper's cart ---
+
+REDIRECT = "http://localhost:8000/callback"
+
+
+def test_login_url_asks_only_for_the_cart(kroger):
+    client, _ = kroger
+    url = urllib.parse.urlsplit(client.login_url(REDIRECT, "state-123"))
+    assert url.path == "/v1/connect/oauth2/authorize"
+    assert urllib.parse.parse_qs(url.query) == {
+        "scope": ["cart.basic:write"], "response_type": ["code"], "client_id": ["my-id"],
+        "redirect_uri": [REDIRECT], "state": ["state-123"],
+    }
+    assert "my-secret" not in client.login_url(REDIRECT, "s")
+
+
+def test_finish_login_and_add_to_the_cart(kroger):
+    client, clock = kroger
+    login = client.finish_login("good-code", REDIRECT)
+    assert (login.access_token, login.refresh_token, login.expires_at) == ("shopper-1", "refresh-1", clock.now + 1800)
+    method, path, auth, body = FakeKroger.requests[-1]
+    assert body == {"grant_type": ["authorization_code"], "code": ["good-code"], "redirect_uri": [REDIRECT]}
+    assert auth == "Basic " + base64.b64encode(b"my-id:my-secret").decode()
+    client.add_to_cart(login.access_token, [("0001111041700", 1), ("0000000004046", 3)])
+    assert FakeKroger.cart == [{"upc": "0001111041700", "quantity": 1, "modality": "PICKUP"},
+                               {"upc": "0000000004046", "quantity": 3, "modality": "PICKUP"}]
+
+
+def test_a_used_or_wrong_code_says_to_log_in_again(kroger):
+    from stores.kroger import ShopperLoginExpired
+
+    client, _ = kroger
+    with pytest.raises(ShopperLoginExpired, match="/kroger link"):
+        client.finish_login("used-code", REDIRECT)
+
+
+def test_refresh_keeps_the_old_refresh_token_when_kroger_sends_none(kroger):
+    client, _ = kroger
+    login = client.refresh_login("refresh-1")
+    assert (login.access_token, login.refresh_token) == ("shopper-2", "refresh-1")
+
+
+def test_an_expired_shopper_token_is_not_the_apps_problem(kroger):
+    from stores.kroger import ShopperLoginExpired
+
+    client, _ = kroger
+    client.search("milk", "1")  # the app's own token
+    app_logins = sum(r[0] == "POST" for r in FakeKroger.requests)
+    with pytest.raises(ShopperLoginExpired):
+        client.add_to_cart("old-shopper-token", [("1", 1)])
+    client.search("eggs", "1")
+    assert sum(r[0] == "POST" for r in FakeKroger.requests) == app_logins  # the app token was kept
+
+
+def test_an_empty_cart_sends_nothing(kroger):
+    client, _ = kroger
+    client.add_to_cart("shopper-1", [])
+    assert FakeKroger.requests == []

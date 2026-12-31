@@ -5,7 +5,14 @@ It needs a free app key from https://developer.kroger.com (client ID and
 secret, kept in .env). Only the standard library is used (urllib).
 
 Paths were checked against the live API: /connect/oauth2/token, /locations,
-/products. Prices, aisles and stock only come back when a store is given.
+/products, /cart/add (PUT) and /connect/oauth2/authorize. Prices, aisles and
+stock only come back when a store is given.
+
+Two kinds of login:
+- The app's own token (client credentials) for stores and products.
+- A shopper's token, after they log in to their own Kroger account and allow
+  Grocery Bot ("authorization code"), to add things to *their* cart. The API
+  can add to a cart but can't check out: the shopper pays in the Kroger app.
 """
 
 import base64
@@ -18,12 +25,29 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 
+from dataclasses import dataclass
+
 from core.errors import StoreError
 from core.store import StoreLocation, StoreProduct, location_from_json, product_from_json
 
 log = logging.getLogger(__name__)
 
 CACHE_SECONDS = 10 * 60  # the same search within 10 minutes reuses the answer
+CART_SCOPE = "cart.basic:write"  # add to a shopper's cart (and nothing else: no orders, no payment info)
+
+
+@dataclass(frozen=True)
+class ShopperLogin:
+    """A shopper's Kroger login. The refresh token lasts for months and is saved (in the git-ignored
+    database); the access token lasts about 30 minutes and is only kept in memory."""
+
+    access_token: str
+    refresh_token: str
+    expires_at: float  # on the client's clock
+
+
+class ShopperLoginExpired(StoreError):
+    """The shopper's Kroger login can't be used any more (they need to log in again)."""
 
 
 class KrogerClient:
@@ -73,6 +97,50 @@ class KrogerClient:
         self._cache[key] = (self._clock(), products)
         return products
 
+    # --- A shopper's cart ---
+
+    def login_url(self, redirect_uri: str, state: str) -> str:
+        """Where a shopper logs in to Kroger and allows Grocery Bot to add to their cart.
+        `state` is a one-time random code that ties the reply to the person who asked."""
+        query = urllib.parse.urlencode({"scope": CART_SCOPE, "response_type": "code", "client_id": self._client_id,
+                                        "redirect_uri": redirect_uri, "state": state})
+        return f"{self.base_url}/connect/oauth2/authorize?{query}"
+
+    def finish_login(self, code: str, redirect_uri: str) -> ShopperLogin:
+        """Swap the code from Kroger's redirect for the shopper's tokens. A code works once, for a few minutes."""
+        return self._shopper_tokens({"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri})
+
+    def refresh_login(self, refresh_token: str) -> ShopperLogin:
+        """A fresh access token from the saved refresh token (Kroger may hand out a new refresh token too)."""
+        login = self._shopper_tokens({"grant_type": "refresh_token", "refresh_token": refresh_token})
+        return login if login.refresh_token else ShopperLogin(login.access_token, refresh_token, login.expires_at)
+
+    def add_to_cart(self, access_token: str, lines: list[tuple[str, int]], modality: str = "PICKUP") -> None:
+        """Put (UPC, quantity) lines into the shopper's Kroger cart. Kroger answers 204 with no body."""
+        if not lines:
+            return
+        body = json.dumps({"items": [{"upc": upc, "quantity": quantity, "modality": modality}
+                                     for upc, quantity in lines]}).encode()
+        request = urllib.request.Request(
+            f"{self.base_url}/cart/add", body, method="PUT",
+            headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json",
+                     "Accept": "application/json"},
+        )
+        self._send(request, what="add to your Kroger cart", shopper=True, empty_ok=True)
+
+    def _shopper_tokens(self, form: dict[str, str]) -> ShopperLogin:
+        basic = base64.b64encode(f"{self._client_id}:{self._client_secret}".encode()).decode()
+        request = urllib.request.Request(
+            f"{self.base_url}/connect/oauth2/token", urllib.parse.urlencode(form).encode(),
+            {"Authorization": f"Basic {basic}", "Content-Type": "application/x-www-form-urlencoded"},
+        )
+        reply = self._send(request, what="log in to your Kroger account", shopper=True)
+        access = reply.get("access_token")
+        if not isinstance(access, str) or not access:
+            raise ShopperLoginExpired("Kroger didn't finish the login. Try `/kroger link` again.")
+        refresh = reply.get("refresh_token")
+        return ShopperLogin(access, refresh if isinstance(refresh, str) else "", self._clock() + _lifetime(reply))
+
     def check(self) -> str | None:
         """None if the app key works; otherwise what's wrong, for the startup log."""
         try:
@@ -101,12 +169,8 @@ class KrogerClient:
         reply = self._send(request, what="log in to Kroger")
         if not reply.get("access_token"):
             raise StoreError("Kroger didn't send a login token back. Try again in a bit.")
-        try:
-            lifetime = min(max(float(reply.get("expires_in", 1800)), 120.0), 86400.0)
-        except (TypeError, ValueError):
-            lifetime = 1800.0  # Kroger's usual 30 minutes
         self._token = str(reply["access_token"])
-        self._token_expires = self._clock() + lifetime
+        self._token_expires = self._clock() + _lifetime(reply)
         return self._token
 
     def _get(self, path: str, params: dict[str, str]) -> dict:
@@ -122,15 +186,30 @@ class KrogerClient:
                     raise StoreError("Kroger keeps asking me to log in again. Try again in a bit.") from None
         raise AssertionError("unreachable")
 
-    def _send(self, request: urllib.request.Request, what: str) -> dict:
+    def _send(self, request: urllib.request.Request, what: str, shopper: bool = False, empty_ok: bool = False) -> dict:
+        """One request. shopper=True: it uses a shopper's login, so a 401 or a refused code means *their*
+        login ended (ShopperLoginExpired), not the app's. empty_ok: a reply with no body (204) is fine."""
         try:
             with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
-                reply = json.load(response)
+                raw = response.read()
+            if empty_ok and not raw.strip():
+                return {}
+            reply = json.loads(raw)
             if not isinstance(reply, dict):
                 raise ValueError(f"expected a JSON object, got {type(reply).__name__}")
             return reply
         except urllib.error.HTTPError as error:
             log.warning("Kroger said %s for %s", error.code, request.full_url.split("?")[0])
+            if shopper and (error.code == 401 or (error.code == 400 and "oauth2/token" in request.full_url)):
+                # a used or old code, a refresh token Kroger ended, or a cart token that expired
+                raise ShopperLoginExpired(
+                    "Your Kroger login has ended (or that link was already used). Run `/kroger link` again."
+                ) from None
+            if shopper and error.code == 403:
+                raise StoreError(
+                    "Kroger didn't allow adding to the cart. Whoever runs the bot needs the Cart API turned on "
+                    "for the app at developer.kroger.com."
+                ) from None
             if error.code == 401 and "oauth2/token" in request.full_url:
                 raise StoreError(
                     "Kroger didn't accept the app key. Check KROGER_CLIENT_ID and KROGER_CLIENT_SECRET in .env."
@@ -155,3 +234,11 @@ def _results(reply: dict) -> list:
     """The 'data' list of a reply; anything else counts as no results."""
     data = reply.get("data")
     return data if isinstance(data, list) else []
+
+
+def _lifetime(reply: dict) -> float:
+    """Seconds a token lasts: Kroger's expires_in, kept sensible (2 minutes to a day)."""
+    try:
+        return min(max(float(reply.get("expires_in", 1800)), 120.0), 86400.0)
+    except (TypeError, ValueError):
+        return 1800.0  # Kroger's usual 30 minutes
