@@ -272,6 +272,10 @@ SMALL_TALK = {
     "joke": lambda name, me: next(JOKES),
     "laugh": lambda name, me: "😄 Anything I can add to the list?",
     "bye": lambda name, me: f"See you, {name}! 👋",
+    "shopping": lambda name, me: (
+        f"Sounds good, {name}! When you're back, tell me **I paid** and I'll split it. "
+        "If something cost more or less, tell me like `milk was 3.79` first."
+    ),
     "rude": lambda name, me: "Sorry about that! Tell me what went wrong and I'll try again, or say **help** for examples.",
 }
 

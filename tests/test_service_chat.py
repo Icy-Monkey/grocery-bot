@@ -512,3 +512,66 @@ def test_small_talk_and_whose_turn(chat, group):
     assert say(chat, group, "who are you") == Understood("who", "Jackson")
     assert say(chat, group, "tell me a joke") == Understood("joke", "Jackson")
     assert say(chat, group, "who's paying this time?") == NextToPay(None)
+
+
+# --- Found in the second round of trying it ---
+
+
+def test_a_huge_price_is_explained_not_a_crash(chat, group):
+    assert not chat.needs_reading(group, JACKSON_ACCOUNT, "add milk for 1000000")
+    problem = say(chat, group, "add milk for 1000000")
+    assert isinstance(problem, Problem) and "too big" in problem.message
+
+
+def test_spinach_finds_spinach_one_bag(chat, service, group):
+    say(chat, group, "can u add like 3 avocados and a bag of spinach")
+    assert isinstance(say(chat, group, "the spinach is 3"), PriceSet)
+    assert isinstance(say(chat, group, "actually make the spinach just for me"), SplitChanged)
+    names = {item.name: item.price_cents for item in open_items(service, group)}
+    assert names == {"avocados (3)": None, "spinach (1 bag)": 300}
+
+
+def test_milk_finds_lactaid_milk_after_the_brand_is_added(chat, service, group):
+    say(chat, group, "add milk")
+    say(chat, group, "Lactaid 2%")
+    assert isinstance(say(chat, group, "milk is 4.99"), PriceSet)
+
+
+def test_heading_to_the_store_is_not_an_item(chat, service, group):
+    assert say(chat, group, "ok i'm heading to the store, i'll get everything") == Understood("shopping", "Jackson")
+    assert open_items(service, group) == ()
+
+
+def test_brands_with_and(chat, service, group):
+    say(chat, group, "add ice cream")
+    say(chat, group, "ben and jerry's, 5.49")
+    assert open_items(service, group)[0].name == "ben and jerry's ice cream"
+
+
+def test_how_much_is_everything_shows_the_list(chat, group):
+    assert isinstance(say(chat, group, "how much is everything so far?"), ListShown)
+
+
+def test_bare_add_asks_what(chat, group):
+    assert say(chat, group, "add") == NeedItems()
+    assert say(chat, group, "remove") == Understood("not understood")
+
+
+def test_a_choice_is_not_a_brand(chat, service, group):
+    say(chat, group, "add butter")
+    say(chat, group, "what's usually cheaper, salted or unsalted")
+    say(chat, group, "salted, 4.79, everyone")
+    assert open_items(service, group)[0].name == "salted butter"
+
+
+def test_shouting_is_lowercased(chat, service, group):
+    say(chat, group, "ADD MILK")
+    assert open_items(service, group)[0].name == "milk"
+
+
+def test_split_three_ways_while_asked_about_another_item(chat, service, group):
+    say(chat, group, "add wine for 15 split with sam")
+    say(chat, group, "add chips")
+    assert isinstance(say(chat, group, "split the wine three ways"), SplitChanged)
+    wine, chips = open_items(service, group)
+    assert (wine.split_type, chips.name) == (SplitType.EVERYONE, "chips")

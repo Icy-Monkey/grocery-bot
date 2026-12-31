@@ -348,7 +348,10 @@ class ChatService:
         waiting = self._still_waiting((group_id, discord_user_id))
         if yes_or_no(text) is not None:
             return False
-        intent = understand(text)
+        try:
+            intent = understand(text)
+        except GroceryError:
+            return False  # e.g. "$1,000,000 looks too big": handle() explains it, no AI needed
         if isinstance(waiting, _AskedAboutItem) and _is_answer(intent, waiting):
             return not _readable_answer(text)  # "we also need eggs" isn't an answer; maybe a request
         return isinstance(intent, _AI_MAY_IMPROVE)

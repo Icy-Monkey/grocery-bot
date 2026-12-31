@@ -257,6 +257,8 @@ _LIST = re.compile(
     r"|^(?:what'?s|whats|what\s+is|what\s+are|what\s+all\s+is)\b.*\b(?:list|cart|basket|need(?:ed)?)\b"
     r"|^what\s+(?:do|should|else\s+do)\s+(?:we|i)\s+(?:need|have\s+to\s+(?:get|buy)|buy|get)\b"
     r"|^what\s+we\s+need$|^(?:list|cart)\s+please$"
+    r"|^(?:what'?s|what\s+is)\s+the\s+total\b|^how\s+much\s+(?:is|does|do)\s+(?:everything|it\s+all|all\s+of\s+it|"
+    r"the\s+(?:whole\s+)?list|the\s+total|we\s+have)\b|^total$|^(?:the\s+)?total\s+so\s+far$"
     r"|^what\s+(?:do|did)\s+(?:we|i)\s+(?:have|got)\b|^what(?:'s|\s+is)\s+on\s+(?:there|it)\b|^what\s+have\s+we\s+got\b",
     I,
 )
@@ -283,7 +285,8 @@ _ADD = re.compile(
     I,
 )
 _SPLIT_ITEM = re.compile(
-    r"^(?:split|share|divide)\s+(?:the\s+)?(?P<item>.+?)\s+(?P<how>(?:with|between|among|amongst|by)\s+.+|evenly|equally)$"
+    r"^(?:split|share|divide)\s+(?:the\s+)?(?P<item>.+?)\s+(?P<how>(?:with|between|among|amongst|by)\s+.+|evenly|equally|"
+    r"(?:\w+|\d+)\s+ways|(?:in|into)\s+(?:\w+|\d+))$"
     r"|^(?:make\s+)?(?:the\s+)?(?P<item2>.+?)\s+(?:is\s+|are\s+|should\s+be\s+)?(?:just\s+|only\s+)?(?:for\s+me|mine)"
     r"(?:\s+only|\s+alone)?$",
     I,
@@ -336,12 +339,17 @@ def understand(text: str) -> Intent | NotUnderstood:
         add = read_add(match.group("rest") or match.group("rest2") or match.group("rest3"))
         if add is not None:
             return add
+    if re.fullmatch(r"(?:add|put|get|buy|add\s+something|add\s+stuff)", message, I):
+        return VagueAdd()
+    if re.fullmatch(r"(?:remove|delete|drop|take\s+off|cross\s+off)", message, I):
+        return NotUnderstood()
     if correction := _correction(message):
         return correction
     if match := _SPLIT_ITEM.match(message):
         if match.group("item"):
             how = match.group("how")
-            split = "everyone" if how.lower() in ("evenly", "equally") else people_text(how, with_me=how.lower().startswith("with"))
+            evenly = how.lower() in ("evenly", "equally") or re.fullmatch(r"(?:\w+\s+ways|(?:in|into)\s+\w+)", how, I)
+            split = "everyone" if evenly else people_text(how, with_me=how.lower().startswith("with"))
             return ChangeSplit(_tidy_name(match.group("item")), split)
         return ChangeSplit(_tidy_name(match.group("item2")), "me")
     if match := _PRICE.match(message):
@@ -363,6 +371,9 @@ _SMALL_TALK = {
     "joke": re.compile(r"\bjokes?\b|make\s+me\s+laugh|say\s+something\s+funny", I),
     "laugh": re.compile(r"^(?:lol|lmao|lmfao|haha+|hehe+|rofl|xd|😂|🤣)(?:\s*(?:lol|lmao|haha+|😂|🤣))*$", I),
     "bye": re.compile(r"^(?:good\s*night|gn|night|bye|goodbye|see\s+ya|cya|later|ttyl)$", I),
+    "shopping": re.compile(r"\b(?:heading|going|off|on\s+my\s+way)\s+to\s+(?:the\s+)?(?:store|kroger|walmart|target|costco|"
+                           r"aldi|grocery|groceries)\b|\bi'?ll\s+(?:get|grab|buy|pick\s+up)\s+(?:everything|it\s+all|"
+                           r"the\s+(?:stuff|groceries|list))\b|\bi'?m\s+(?:going\s+)?(?:grocery\s+)?shopping\b", I),
     "rude": re.compile(r"^(?:bad\s+bot|(?:you'?re|ur|you\s+are)\s+(?:dumb|stupid|useless|broken|bad))$", I),
 }
 _WHOSE_TURN = re.compile(
@@ -427,7 +438,7 @@ def _correction(message: str) -> Intent | None:
 
 _STORE_TOPIC = re.compile(
     r"\b(?:they|you|u|it)\s+(?:have|has|got)\b|\b(?:brands?|sell|sells|carry|carries|stock|stocked|cheaper|cheapest|"
-    r"expensive|aisle|where|stores?|"
+    r"expensive|aisle|where|stores?|size|sizes|big|bigger|biggest|small|smaller|box|boxes|"
     r"kroger|walmart|target|costco|aldi|trader\s+joe'?s|whole\s+foods|publix|safeway|heb|h-e-b|meijer|wegmans|"
     r"delivery|deliver|on\s+sale|sale|coupons?|deals?|options?|available)\b",
     I,
@@ -523,7 +534,8 @@ _CONTAINER = (r"(?:gallons?|gal|lbs?|pounds?|oz|ounces?|bags?|box(?:es)?|bottles
 def item_name_with_amount(text: str) -> str | None:
     """Keep how much in the name: 'a dozen eggs' -> 'eggs (dozen)', '2 gallons of milk' -> 'milk (2 gallons)',
     'bananas x6' -> 'bananas (6)'. Plain names are tidied: 'some of the milk' -> 'milk'."""
-    text = re.sub(r"^(?:some|the|more|another|also|our|my)\s+", "", " ".join(text.split()).strip(" .,;:!?\"'"), flags=I)
+    text = re.sub(r"^(?:(?:some|the|more|another|also|our|my|like|about|around|maybe|probably)\s+)+", "",
+                  " ".join(text.split()).strip(" .,;:!?\"'"), flags=I)
     name = amount = None
     if match := re.match(rf"^(?P<q>{_AMOUNT}\s+)?(?P<unit>{_CONTAINER})\s+(?:of\s+)?(?P<name>.+)$", text, I):
         count = (match.group("q") or "").strip().lower()
@@ -543,9 +555,12 @@ def item_name_with_amount(text: str) -> str | None:
     else:
         name = text
     name = _tidy_name(name)
-    if not name or re.fullmatch(r"(?:it|that|this|them|those|stuff|something|things?|some)", name, I):
+    if name.isupper() and len(name) > 3:
+        name = name.lower()  # "ADD MILK" -> "milk" (but keep "BBQ")
+    if not name or re.fullmatch(r"(?:it|that|this|them|those|stuff|something|things?|some|everything|all|it\s+all|"
+                                r"add|remove|delete|drop|put|buy|get|list|help|yes|no|skip)", name, I):
         return None
-    return f"{name} ({amount})" if amount else name
+    return f"{name} ({amount})" if amount and amount not in ("0", "0 dozen") else name
 
 
 def extract_split(text: str) -> tuple[str, str | None]:
@@ -828,7 +843,7 @@ def _bare_price(clause: str) -> tuple[str, int | None]:
 
 _NOT_A_KIND = re.compile(
     r"\b(?:i|you|u|we|they|he|she|it|is|are|was|were|do|does|did|what|why|how|who|when|where|which|hmm+|huh|uh+|"
-    r"um+|lol|lmao|idk|wait|ok|okay|yes|no|maybe|and|or|with|for|can|could|should|would|"
+    r"um+|lol|lmao|idk|wait|ok|okay|yes|no|maybe|or|with|for|can|could|should|would|ways|split|"
     r"like|about|around|roughly|approximately|probably|bucks?|dollars?|will|be|gonna|per|each|cents?)\b",
     I,
 )

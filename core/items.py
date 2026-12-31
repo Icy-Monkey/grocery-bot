@@ -38,6 +38,11 @@ def same_name(items: Sequence[Item], item: Item) -> list[Item]:
     return [other for other in items if other.id != item.id and other.name.casefold() == item.name.casefold()]
 
 
+def _without_amount(name: str) -> str:
+    """'spinach (1 bag)' -> 'spinach' (lowercase)."""
+    return re.sub(r"\s*\([^)]*\)$", "", name).casefold()
+
+
 def find_item(
     items: Sequence[Item], query: str, requester_id: int, names: Mapping[int, str]
 ) -> Item:
@@ -57,7 +62,17 @@ def find_item(
                 return item
         raise GroceryError(f"There's no item {query} on the list. Check the numbers with /list.")
 
-    matches = [item for item in items if item.name.casefold() == query.casefold()]
+    wanted = query.casefold()
+    tests = (
+        lambda name: name.casefold() == wanted,  # "milk"
+        lambda name: _without_amount(name) == wanted,  # "spinach" finds "spinach (1 bag)"
+        lambda name: re.search(rf"\b{re.escape(wanted)}\b", _without_amount(name)) is not None,  # "Lactaid 2% milk"
+    )
+    matches = []
+    for test in tests:
+        matches = [item for item in items if test(item.name)]
+        if matches:
+            break
     if not matches:
         raise GroceryError(f"There's no {query} on the list. See what's there with /list.")
     if len(matches) == 1:
