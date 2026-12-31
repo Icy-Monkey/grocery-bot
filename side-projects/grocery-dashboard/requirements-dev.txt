@@ -1,3 +1,0 @@
-# The dashboard itself uses only Python's standard library.
-# pytest is only for running the tests.
-pytest==9.2.0
