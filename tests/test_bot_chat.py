@@ -393,3 +393,13 @@ def test_store_price_after_skipping(room, storage):
 
 def test_store_price_with_nothing_shown(room):
     assert "Which item?" in room.say(f"<@{BOT_ID}> use the store price")
+
+
+def test_store_price_with_a_new_kind_waits_for_the_new_kinds_price(room, storage):
+    """'lactaid 2%, store price': the price shown was for another milk, so it isn't used."""
+    _with_store(room, storage)
+    room.say(f"<@{BOT_ID}> add milk")
+    reply = room.say("lactaid 2%, store price")
+    assert reply.startswith("Got it! Updated: **lactaid 2% milk** `#1` · no price yet")
+    assert "💡 At QFC - University Village: **Lactaid 2% Milk**" in reply and reply.endswith("Say **store price** to use it.")
+    assert room.say("store price").startswith("Got it! Updated: **lactaid 2% milk** `#1` · $6.99")

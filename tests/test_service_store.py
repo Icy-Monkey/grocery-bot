@@ -147,3 +147,57 @@ def test_estimate_skips_bad_names_and_caps_the_searches(storage):
     estimate = stores.estimate(BALLARD, names)
     assert len(catalog.searches) == MAX_ESTIMATE_ITEMS  # only the first 15 are looked up
     assert estimate.not_found[0] == "2%" and len(estimate.not_found) == 1 + len(names) - MAX_ESTIMATE_ITEMS
+
+
+class ShelfCatalog(FakeCatalog):
+    """A small store: milk, eggs and avocados."""
+
+    SHELF = ["Kroger 2% Milk", "Large Brown Eggs", "Fresh Avocado"]
+
+    def search(self, term, location_id=None, limit=10):
+        self.searches.append((term, location_id))
+        return [product(name, 299) for name in self.SHELF]
+
+
+def test_require_sold_lets_real_groceries_through(storage, group):
+    stores = StoreService(storage, ShelfCatalog())
+    stores.choose_store(group, BALLARD)
+    stores.require_sold(group, ["milk", "avocados (2)", "eggs (dozen)"])  # no error
+
+
+def test_require_sold_names_what_the_store_lacks(storage, group):
+    stores = StoreService(storage, ShelfCatalog())
+    stores.choose_store(group, BALLARD)
+    with pytest.raises(GroceryError) as error:
+        stores.require_sold(group, ["milk", "ps5", "lego"])
+    assert str(error.value) == (
+        "Fred Meyer - Ballard doesn't seem to sell **ps5**, **lego**, so I left the list as it was. "
+        "Check the spelling, or look with `/find ps5`."
+    )
+
+
+def test_require_sold_needs_a_store_when_connected(storage, group):
+    with pytest.raises(GroceryError, match="Pick your store first"):
+        StoreService(storage, ShelfCatalog()).require_sold(group, ["milk"])
+
+
+def test_require_sold_does_nothing_without_an_app_key(storage, group):
+    StoreService(storage, None).require_sold(group, ["ps5"])  # nothing to check against
+
+
+def test_the_grocery_service_checks_adds_and_renames(storage):
+    from services.grocery import GroceryService
+    from services.grocery import SplitRequest
+
+    stores = StoreService(storage, ShelfCatalog())
+    grocery = GroceryService(storage, item_check=stores.require_sold)
+    group = grocery.group_for_server(5)
+    stores.choose_store(group, BALLARD)
+    me = grocery.join(group, 1, "Jackson").person
+    [milk] = grocery.add_items(group, me, ["milk"], None, SplitRequest())
+    with pytest.raises(GroceryError, match="ps5"):
+        grocery.add_items(group, me, ["ps5"], None, SplitRequest())
+    with pytest.raises(GroceryError, match="lego"):
+        grocery.rename_item(group, milk.id, "lego")
+    assert grocery.rename_item(group, milk.id, "2% milk").name == "2% milk"
+    assert [item.name for item in grocery.shopping_list(group).items] == ["2% milk"]

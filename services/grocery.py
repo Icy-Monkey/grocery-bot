@@ -1,7 +1,7 @@
 """The grocery service: every use case the bot offers, independent of Discord."""
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date, datetime, timezone
 from dataclasses import dataclass, field, replace
 
@@ -138,8 +138,15 @@ def _utc_text(moment: datetime) -> str:
 class GroceryService:
     """Every use case, as plain method calls. Raises GroceryError for user mistakes."""
 
-    def __init__(self, storage: Storage) -> None:
+    def __init__(self, storage: Storage, item_check: Callable[[int, list[str]], None] | None = None) -> None:
+        """item_check(group_id, names) raises GroceryError for items that can't be added, like ones the
+        group's store doesn't sell (services/store.py's require_sold). None: any name is fine."""
         self._storage = storage
+        self._item_check = item_check
+
+    def _check_items(self, group_id: int, names: list[str]) -> None:
+        if self._item_check is not None:
+            self._item_check(group_id, names)
 
     # --- Groups and people ---
 
@@ -268,6 +275,7 @@ class GroceryService:
                 "or set prices later with /price."
             )
         split_type, members = self._resolve_split(group_id, actor, split)
+        self._check_items(group_id, cleaned)
         return self._storage.add_items(group_id, cleaned, price_cents, split_type, actor.id, members)
 
     def remove_item(self, group_id: int, actor: Person, query: str) -> Item:
@@ -292,7 +300,10 @@ class GroceryService:
     def rename_item(self, group_id: int, item_id: int, new_name: str) -> Item:
         """Give an open item a more exact name ('milk' -> 'Lactaid 2% milk')."""
         item = self._open_item_by_id(group_id, item_id)
-        self._storage.rename_item(item.id, clean_item_name(new_name))
+        name = clean_item_name(new_name)
+        if name.casefold() != item.name.casefold():
+            self._check_items(group_id, [name])
+        self._storage.rename_item(item.id, name)
         return self._storage.get_item(item.id)
 
     def find_open_item(self, group_id: int, actor: Person, query: str) -> Item:

@@ -635,7 +635,9 @@ class ChatService:
             price = self._grocery.shopping_list(group_id).last_price(item)
             if price is None:
                 raise GroceryError(f"I don't know what {item.name} cost before. Tell me a price, like 4.99.")
-        if details.store_price and price is None:
+        if details.store_price and price is None and details.kind:
+            pass  # the price shown was for the old kind: rename, then the bot shows the new kind's price
+        elif details.store_price and price is None:
             price = self._store_price(group_id, actor.discord_user_id, item.id)
             if price is None:
                 raise GroceryError(

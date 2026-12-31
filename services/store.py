@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from core.errors import GroceryError
-from core.store import MAX_SEARCH_LENGTH, Search, StoreLocation, StoreProduct, best_matches, chain_word, quantity, search_for, zip_code
+from core.store import MAX_SEARCH_LENGTH, Search, StoreLocation, StoreProduct, best_matches, chain_word, quantity, search_for, sells, zip_code
 from storage.store import Storage
 
 NOT_SET_UP = (
@@ -131,6 +131,39 @@ class StoreService:
         not_found = tuple(name for name, product in zip(checked, matches) if product is None) + tuple(names[len(checked):])
         cents = sum(product.best_price_cents * quantity(name) for name, product in found)
         return Estimate(store, cents, found, not_found)
+
+    def require_sold(self, group_id: int, names: list[str]) -> None:
+        """Items must be things the group's store sells (Jackson's rule: no PS5 unless Kroger has it).
+        Does nothing without a store connection (no app key): then there's nothing to check against."""
+        if self._catalog is None:
+            return
+        store = self._storage.get_store(group_id)
+        if store is None:
+            raise GroceryError("Pick your store first, so I can check it sells what you add: "
+                               "`/store zip:98105 chain:QFC` (your zip, and Fred Meyer or QFC).")
+        missing = self.not_sold_at(store, names)
+        if missing:
+            listed = ", ".join(f"**{name}**" for name in missing)
+            example = missing[0]
+            raise GroceryError(
+                f"{store.short_name} doesn't seem to sell {listed}, so I left the list as it was. "
+                f"Check the spelling, or look with `/find {example}`."
+            )
+
+    def not_sold_at(self, store: StoreLocation, names: list[str]) -> list[str]:
+        """The names the store has nothing for (looked up all at once). Never touches the database."""
+        catalog = self._require_catalog()
+
+        def sold(name: str) -> bool:
+            term = search_for(name).term
+            try:
+                return sells(catalog.search(term, store.location_id, limit=10), name) is not None
+            except GroceryError:
+                return False  # too short to search ("2%"), or the store is down: can't confirm it
+
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            results = list(pool.map(sold, names))
+        return [name for name, ok in zip(names, results) if not ok]
 
     def _require_catalog(self) -> StoreCatalog:
         if self._catalog is None:

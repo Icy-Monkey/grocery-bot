@@ -288,3 +288,36 @@ from core.store import quantity  # noqa: E402
 ])
 def test_quantity(name, count):
     assert quantity(name) == count
+
+
+from core.store import sells  # noqa: E402
+
+
+def _named(*descriptions):
+    return [StoreProduct(str(i), "", d, "", "", 100, None, None, None) for i, d in enumerate(descriptions)]
+
+
+@pytest.mark.parametrize("item, description", [
+    ("milk", "Kroger 2% Milk"),
+    ("avocados (2)", "Fresh Medium Ripe Avocado"),  # plural vs singular
+    ("strawberries", "Fresh Strawberry Clamshell"),
+    ("tomatoes", "Roma Tomato"),
+    ("ben and jerry's", "Ben & Jerry's Cherry Garcia"),  # "and" is "&"
+    ("crème fraîche", "Vermont Creamery Creme Fraiche"),  # accents
+    ("store brand milk", "Kroger 2% Milk"),
+    ("a dozen eggs", "Large Brown Eggs"),
+    ("LACTAID 2% milk", "Lactaid 2% Reduced Fat Milk"),
+])
+def test_sells(item, description):
+    assert sells(_named("Something Else", description), item).description == description
+
+
+@pytest.mark.parametrize("item, descriptions", [
+    ("ps5", ["PlayStation Gift Card", "Paper Plates"]),
+    ("salsa", ["Refried Beans with Zesty Salsa"]),  # an ingredient isn't the product
+    ("lactaid 2% milk", ["Kroger 2% Milk"]),  # every word that says what it is must match
+    ("bananna", ["Fresh Bananas"]),
+    ("", ["Milk"]),
+])
+def test_does_not_sell(item, descriptions):
+    assert sells(_named(*descriptions), item) is None

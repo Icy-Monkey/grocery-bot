@@ -7,6 +7,7 @@ missing just becomes None, so an unexpected reply can't crash the bot.
 """
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -268,6 +269,9 @@ def unit_price(product: "StoreProduct") -> tuple[Fraction, str] | None:
     return Fraction(price) / size[0], size[1]
 
 
+_ANY_BRAND = re.compile(r"\b(?:store|generic|any|whatever|no[\s-]?name)\s+(?:brand|kind|type)\b", re.I)
+
+
 @dataclass(frozen=True)
 class Search:
     term: str  # what to ask the store for: "eggs"
@@ -284,6 +288,7 @@ def search_for(item: str) -> Search:
     cheapest = bool(_CHEAPEST.search(text))
     on_sale = bool(_ON_SALE.search(text))
     text = _ON_SALE.sub(" ", _CHEAPEST.sub(" ", text))
+    text = _ANY_BRAND.sub(" ", text)  # "store brand milk" searches for milk
     text = " ".join(text.split())
     trimmed = _FILLER.sub("", text).strip()
     if len(trimmed) >= 3 and trimmed.lower() not in ("and half",):  # "half and half" is a product
@@ -295,6 +300,48 @@ def search_for(item: str) -> Search:
 # and "chicken breast" shouldn't pick deli slices.
 _FLAVOURS = {"chocolate", "strawberry", "vanilla", "banana", "coffee", "flavored", "flavoured", "caramel", "mocha",
              "deli", "lunchmeat", "diet", "zero sugar", "sugar free", "decaf", "caffeine free"}
+
+
+# Words that don't say what a product is: "ben and jerry's" is "Ben & Jerry's", "store brand milk" is milk.
+_NOT_PRODUCT_WORDS = {"and", "or", "of", "the", "with", "for", "&", "n", "store", "brand", "generic", "kind", "type",
+                      "any", "regular", "normal", "plain", "some"}
+
+
+def _stems(word: str) -> set[str]:
+    """'avocados' -> also 'avocado'; 'berries' -> 'berry'; 'tomatoes' -> 'tomato'."""
+    forms = {word}
+    if word.endswith("ies") and len(word) > 4:
+        forms.add(word[:-3] + "y")
+    if word.endswith("es") and len(word) > 3:
+        forms.add(word[:-2])
+    if word.endswith("s") and len(word) > 3:
+        forms.add(word[:-1])
+    return forms
+
+
+def _plain_letters(text: str) -> str:
+    """'Crème Fraîche' -> 'creme fraiche': Kroger's names often skip accents, people often type them."""
+    return "".join(char for char in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(char))
+
+
+def _main_text(product: StoreProduct) -> str:
+    """Brand and name, up to 'with'/'in': 'Refried Beans with Zesty Salsa' is beans, not salsa."""
+    text = _plain_letters(f"{product.brand} {product.description}")
+    return re.split(r"\s(?:with|in|made\s+with|topped\s+with)\s", text)[0]
+
+
+def sells(products: list[StoreProduct], item: str) -> StoreProduct | None:
+    """The first product that really is the item (every word that says what it is appears in its name),
+    or None: then the store doesn't have it. 'ps5' at a grocery store -> None."""
+    words = [word for word in re.findall(r"[\w%'&]+", _plain_letters(search_for(item).term))
+             if word not in _NOT_PRODUCT_WORDS and len(word) > 1]
+    if not words:
+        return None
+    for product in products:
+        text = _main_text(product)
+        if all(any(form in text for form in _stems(word)) for word in words):
+            return product
+    return None
 
 
 def best_matches(

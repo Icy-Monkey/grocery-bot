@@ -29,7 +29,9 @@ def main() -> None:
         if settings.kroger_client_id and settings.kroger_client_secret:
             catalog = KrogerClient(settings.kroger_client_id, settings.kroger_client_secret)
         stores = StoreService(storage, catalog)
-        GroceryBot(settings, GroceryService(storage), stores).run(settings.discord_token, log_handler=None)
+        # With a store connected, only things the group's store sells can go on the list.
+        grocery = GroceryService(storage, item_check=stores.require_sold)
+        GroceryBot(settings, grocery, stores).run(settings.discord_token, log_handler=None)
     finally:
         storage.close()
 
