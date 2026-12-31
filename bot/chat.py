@@ -6,6 +6,7 @@ understood by core/chat.py and acted on by services/chat.py; this file only
 pulls the text out of the message and turns the result into a reply.
 """
 
+import asyncio
 import logging
 import re
 
@@ -36,6 +37,7 @@ from services.chat import (
     SplitChanged,
     Understood,
 )
+from ai.ollama import OllamaReader
 from services.grocery import GroceryService
 
 log = logging.getLogger(__name__)
@@ -59,11 +61,21 @@ def text_for_me(content: str, my_id: int) -> str:
     return " ".join(without.split())
 
 
-async def answer(message: discord.Message, me: discord.abc.User, chat: ChatService, grocery: GroceryService) -> None:
+async def answer(
+    message: discord.Message,
+    me: discord.abc.User,
+    chat: ChatService,
+    grocery: GroceryService,
+    reader: OllamaReader | None = None,
+) -> None:
     """Reply to one message for the bot."""
     try:
         group_id = grocery.group_for_server(message.guild.id)
-        result = chat.handle(group_id, message.author.id, message.author.display_name, text_for_me(message.content, me.id))
+        words = text_for_me(message.content, me.id)
+        reading = None
+        if reader is not None and chat.needs_reading(group_id, message.author.id, words):
+            reading = await _ask_model(reader, words, message.channel)
+        result = chat.handle(group_id, message.author.id, message.author.display_name, words, reading)
         text = reply_text(result, f"@{me.display_name}")
     except Exception:
         log.exception("Chat message failed")
@@ -73,6 +85,16 @@ async def answer(message: discord.Message, me: discord.abc.User, chat: ChatServi
     except discord.HTTPException:
         # Replying needs 'Read Message History'; without it, post a plain message instead.
         await message.channel.send(fit_message(text))
+
+
+async def _ask_model(reader: OllamaReader, words: str, channel: discord.abc.Messageable) -> dict | None:
+    """Ask the AI model in a separate thread (so the bot keeps answering others meanwhile),
+    showing "Grocery Bot is typing..." while it thinks."""
+    try:
+        async with channel.typing():
+            return await asyncio.to_thread(reader.read, words)
+    except discord.HTTPException:  # not allowed to show typing: just ask
+        return await asyncio.to_thread(reader.read, words)
 
 
 # --- Replies ---

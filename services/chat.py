@@ -27,6 +27,7 @@ from core.chat import (
     ShowBalances,
     ShowList,
     Thanks,
+    intent_from_ai,
     name_with_kind,
     read_details,
     refers_back,
@@ -161,6 +162,30 @@ ChatResult = (
 # --- What the bot is waiting for ---
 
 
+# Readings where the word patterns are most often wrong, so an AI model's reading may do better.
+# (Greetings, thanks, help, the list and balances are simple enough for the patterns.)
+_AI_MAY_IMPROVE = (AddItems, RemoveItems, SetPrice, ChangeSplit, RecordPayment, NotUnderstood)
+
+
+def _better_of(patterns: Intent | NotUnderstood, ai: Intent | None) -> Intent | NotUnderstood:
+    """The AI's reading, if it can be trusted. If the patterns understood the message, the AI may
+    fix the details ('couple avocados' -> 'avocados') but not change what's being asked for."""
+    if ai is None:
+        return patterns
+    if isinstance(patterns, NotUnderstood) or type(ai) is type(patterns):
+        return ai
+    return patterns
+
+
+def _readable_answer(text: str) -> bool:
+    """True if the text reads as brand / price / split (or 'skip')."""
+    try:
+        details = read_details(text)
+    except GroceryError:
+        return True  # e.g. "$0": an answer, just a wrong one; the answer path explains
+    return details.skip or not details.empty
+
+
 def _is_answer(intent: Intent | NotUnderstood) -> bool:
     """While waiting for brand/price/split: 'Lactaid 2%, 4.99' or 'it's 4.99' is an answer;
     'bananas are 1.29' or 'add eggs' names its own item, so it's a new request."""
@@ -194,12 +219,25 @@ class ChatService:
         self._clock = clock
         self._waiting: dict[tuple[int, int], _AskedAboutItem | _AskedYesNo] = {}
 
-    def handle(self, group_id: int, discord_user_id: int, display_name: str, text: str) -> ChatResult:
-        """Answer one message from one person."""
+    def needs_reading(self, group_id: int, discord_user_id: int, text: str) -> bool:
+        """True if an AI model's reading of this message could help, so it's worth asking one.
+        Not for 'yes', answers to the bot's questions, greetings or thanks."""
+        waiting = self._still_waiting((group_id, discord_user_id))
+        if yes_or_no(text) is not None:
+            return False
+        intent = understand(text)
+        if isinstance(waiting, _AskedAboutItem) and _is_answer(intent):
+            return not _readable_answer(text)  # "we also need eggs" isn't an answer; maybe a request
+        return isinstance(intent, _AI_MAY_IMPROVE)
+
+    def handle(
+        self, group_id: int, discord_user_id: int, display_name: str, text: str, reading: object = None
+    ) -> ChatResult:
+        """Answer one message from one person. `reading` is an AI model's answer (core.chat.AI_SHAPE),
+        if one was asked; it's only used when core.chat.intent_from_ai trusts it."""
         key = (group_id, discord_user_id)
-        waiting = self._waiting.pop(key, None)
-        if waiting is not None and self._clock() - waiting.asked_at > EXPIRES:
-            waiting = None
+        waiting = self._still_waiting(key)
+        self._waiting.pop(key, None)
         try:
             if isinstance(waiting, _AskedYesNo):
                 answer = yes_or_no(text)
@@ -210,10 +248,22 @@ class ChatService:
                 # Anything else is a new message: the question is dropped.
             intent = understand(text)
             if isinstance(waiting, _AskedAboutItem) and _is_answer(intent):
+                if reading is not None and not _readable_answer(text):
+                    request = intent_from_ai(reading, text)
+                    if request is not None:
+                        return self._do(key, display_name, request)
                 return self._answer_about_item(key, display_name, waiting, text)
+            if reading is not None and isinstance(intent, _AI_MAY_IMPROVE):
+                intent = _better_of(intent, intent_from_ai(reading, text))
             return self._do(key, display_name, intent)
         except GroceryError as error:
             return Problem(str(error))
+
+    def _still_waiting(self, key: tuple[int, int]) -> _AskedAboutItem | _AskedYesNo | None:
+        waiting = self._waiting.get(key)
+        if waiting is not None and self._clock() - waiting.asked_at > EXPIRES:
+            return None
+        return waiting
 
     # --- Doing what was asked ---
 

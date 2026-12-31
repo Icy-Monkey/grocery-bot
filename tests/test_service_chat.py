@@ -271,3 +271,78 @@ def test_strangers_are_told_to_join_and_can_join_by_chat(chat, service, group):
 def test_mistakes_get_friendly_messages(chat, group):
     assert isinstance(say(chat, group, "remove unicorns"), Problem)
     assert isinstance(say(chat, group, "add milk for $0"), Problem)
+
+
+# --- With an AI model's reading ---
+
+
+def ai(action, items=(), price=None, split=None):
+    return {"action": action, "items": list(items), "price": price, "split": split}
+
+
+def test_a_trusted_ai_reading_beats_the_patterns(chat, service, group):
+    text = "grab some oranges and a couple avocados"
+    assert chat.needs_reading(group, JACKSON_ACCOUNT, text)
+    chat.handle(group, JACKSON_ACCOUNT, "Jackson", text, reading=ai("add", ["oranges", "avocados"]))
+    assert [item.name for item in open_items(service, group)] == ["oranges", "avocados"]  # not "couple avocados"
+
+
+def test_an_untrusted_ai_reading_is_ignored(chat, service, group):
+    chat.handle(group, JACKSON_ACCOUNT, "Jackson", "add milk", reading=ai("add", ["milk", "bacon"]))
+    assert [item.name for item in open_items(service, group)] == ["milk"]
+
+
+def test_an_unclear_message_the_ai_understands(chat, service, group):
+    text = "can we get toilet paper? sam and i will pay"
+    result = chat.handle(group, JACKSON_ACCOUNT, "Jackson", text, reading=ai("add", ["toilet paper"], split="me, Sam"))
+    assert isinstance(result, ItemsAdded) and result.ask_price and not result.ask_split
+    [paper] = open_items(service, group)
+    assert len(paper.split_among) == 2
+
+
+def test_no_reading_needed_for_answers_yes_or_greetings(chat, service, group):
+    assert not chat.needs_reading(group, JACKSON_ACCOUNT, "hi")
+    assert not chat.needs_reading(group, JACKSON_ACCOUNT, "what's on the list")
+    say(chat, group, "add milk")
+    assert not chat.needs_reading(group, JACKSON_ACCOUNT, "Lactaid 2%, 4.99, everyone")
+    assert chat.needs_reading(group, JACKSON_ACCOUNT, "we also need eggs")  # a new request
+    say(chat, group, "skip")
+    say(chat, group, "milk is 4.99")
+    say(chat, group, "I paid")
+    assert not chat.needs_reading(group, JACKSON_ACCOUNT, "yes")
+
+
+def test_answers_to_questions_never_use_the_reading(chat, service, group):
+    say(chat, group, "add milk")
+    chat.handle(group, JACKSON_ACCOUNT, "Jackson", "Lactaid 2%, 4.99", reading=ai("add", ["lactaid"], 4.99))
+    [milk] = open_items(service, group)
+    assert (milk.name, milk.price_cents) == ("Lactaid 2% milk", 499)
+
+
+def test_a_request_instead_of_an_answer_is_found_by_the_ai(chat, service, group):
+    say(chat, group, "add milk")
+    text = "we also need eggs"
+    assert chat.needs_reading(group, JACKSON_ACCOUNT, text)
+    chat.handle(group, JACKSON_ACCOUNT, "Jackson", text, reading=ai("add", ["eggs"]))
+    assert [item.name for item in open_items(service, group)] == ["milk", "eggs"]
+
+
+def test_without_the_ai_an_unreadable_answer_is_asked_again(chat, group):
+    say(chat, group, "add milk")
+    assert say(chat, group, "we also need eggs") == NeedAnswer("milk")
+
+
+def test_the_ai_cannot_change_what_the_patterns_understood(chat, service, group):
+    result = chat.handle(group, JACKSON_ACCOUNT, "Jackson", "we're out of eggs", reading=ai("show_list"))
+    assert isinstance(result, ItemsAdded) and open_items(service, group)[0].name == "eggs"
+
+
+def test_like_is_not_a_brand(chat, service, group):
+    say(chat, group, "add toilet paper")
+    say(chat, group, "it's like 6 bucks")
+    [paper] = open_items(service, group)
+    assert (paper.name, paper.price_cents) == ("toilet paper", 600)
+
+
+def test_yes_or_no_never_needs_the_ai(chat, group):
+    assert not chat.needs_reading(group, JACKSON_ACCOUNT, "no")

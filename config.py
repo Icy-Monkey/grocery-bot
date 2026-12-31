@@ -17,6 +17,8 @@ class Settings:
     enable_test_commands: bool
     backup_dir: str = "backups"
     backup_keep: int = 10  # 0 turns backups off
+    chat_ai_model: str = ""  # an Ollama model for reading chat messages; "" = word patterns only
+    chat_ai_url: str = "http://localhost:11434"
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -61,6 +63,8 @@ def load_settings(env_path: Path = Path(".env")) -> Settings:
         ),
         backup_dir=values.get("BACKUP_DIR", "backups"),
         backup_keep=_parse_count("BACKUP_KEEP", values.get("BACKUP_KEEP", "10")),
+        chat_ai_model=values.get("CHAT_AI_MODEL", "qwen2.5:3b").strip(),
+        chat_ai_url=values.get("CHAT_AI_URL", "http://localhost:11434").strip(),
     )
 
 

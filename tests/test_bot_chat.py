@@ -118,6 +118,36 @@ def test_falls_back_to_a_plain_message_if_replying_is_not_allowed(room):
     assert message.channel.send.call_args.args[0].startswith("Hi Jackson!")
 
 
+class FakeReader:
+    """Stands in for OllamaReader: always gives the same answer, and counts the questions."""
+
+    def __init__(self, answer):
+        self.answer, self.asked = answer, []
+
+    def read(self, words):
+        self.asked.append(words)
+        return self.answer
+
+
+def test_the_ai_reading_is_used_when_it_helps(room):
+    room.bot.reader = FakeReader({"action": "add", "items": ["oranges", "avocados"], "price": None, "split": None})
+    reply = room.say(f"<@{BOT_ID}> grab some oranges and a couple avocados")
+    assert "**oranges**" in reply and "**avocados**" in reply and "couple" not in reply
+    assert room.bot.reader.asked == ["grab some oranges and a couple avocados"]  # the @mention is taken out
+
+
+def test_the_ai_is_not_asked_about_simple_messages(room):
+    room.bot.reader = FakeReader(None)
+    room.say(f"<@{BOT_ID}> hi")
+    room.say(f"<@{BOT_ID}> what's on the list")
+    assert room.bot.reader.asked == []
+
+
+def test_the_ai_being_down_just_means_word_patterns(room):
+    room.bot.reader = FakeReader(None)  # what OllamaReader.read returns when Ollama isn't running
+    assert "Added **milk**" in room.say(f"<@{BOT_ID}> add milk")
+
+
 def test_unexpected_errors_get_a_friendly_reply(room, monkeypatch):
     monkeypatch.setattr(room.bot.chat, "handle", MagicMock(side_effect=RuntimeError("boom")))
     assert room.say(f"<@{BOT_ID}> add milk").startswith("Sorry, something went wrong")
