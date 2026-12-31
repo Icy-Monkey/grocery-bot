@@ -6,10 +6,22 @@ return plain Python values and core/ data types, never database rows.
 
 import sqlite3
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
-from core.models import Debt, Item, Person, SplitType, Trip
+from core.models import Debt, Item, Payment, Person, SplitType, Trip
 from storage.database import connect, migrate
+
+@dataclass(frozen=True)
+class NewItem:
+    """An item to add, before it has an id."""
+
+    name: str
+    price_cents: int | None
+    split_type: SplitType
+    added_by: int
+    split_among: tuple[int, ...]
+
 
 # Items still on the list have no trip yet.
 _OPEN_ITEMS = "items.group_id = ? AND items.trip_id IS NULL"
@@ -128,21 +140,37 @@ class Storage:
         added_by: int,
         split_among: Sequence[int],
     ) -> list[Item]:
-        """Put several items on the list in one transaction: all are added, or none."""
+        """Put several items on the list, all split the same way, in one transaction."""
+        return self.add_item_batch(
+            group_id, [NewItem(name, price_cents, split_type, added_by, tuple(split_among)) for name in names]
+        )
+
+    def add_item_batch(self, group_id: int, new_items: Sequence["NewItem"]) -> list[Item]:
+        """Put items on the list in one transaction: all are added, or none."""
         item_ids = []
         with self._connection:
-            for name in names:
+            for new in new_items:
                 cursor = self._connection.execute(
                     "INSERT INTO items (group_id, name, price_cents, split_type, added_by)"
                     " VALUES (?, ?, ?, ?, ?)",
-                    (group_id, name, price_cents, split_type.value, added_by),
+                    (group_id, new.name, new.price_cents, new.split_type.value, new.added_by),
                 )
                 item_ids.append(cursor.lastrowid)
                 self._connection.executemany(
                     "INSERT INTO item_splits (item_id, person_id) VALUES (?, ?)",
-                    [(cursor.lastrowid, person_id) for person_id in split_among],
+                    [(cursor.lastrowid, person_id) for person_id in new.split_among],
                 )
         return [self.get_item(item_id) for item_id in item_ids]
+
+    def last_prices(self, group_id: int) -> dict[str, int]:
+        """The most recent price paid for each item name (lowercase), from past trips."""
+        rows = self._connection.execute(
+            "SELECT LOWER(name) AS name, price_cents FROM items"
+            " WHERE group_id = ? AND trip_id IS NOT NULL AND price_cents IS NOT NULL"
+            " ORDER BY trip_id, id",
+            (group_id,),
+        ).fetchall()
+        return {row["name"]: row["price_cents"] for row in rows}  # later trips overwrite earlier
 
     def rename_person(self, person_id: int, display_name: str) -> None:
         with self._connection:
@@ -262,6 +290,14 @@ class Storage:
         ).fetchall()
         return [self.get_trip(row["id"]) for row in rows]
 
+    def trips_since(self, group_id: int, since: str | None = None) -> list[Trip]:
+        """Every trip (or those on/after `since`, a UTC timestamp like '2026-12-01'), oldest first."""
+        rows = self._connection.execute(
+            "SELECT id FROM trips WHERE group_id = ? AND created_at >= ? ORDER BY id",
+            (group_id, since or ""),
+        ).fetchall()
+        return [self.get_trip(row["id"]) for row in rows]
+
     def delete_trip(self, trip_id: int) -> None:
         """Undo a purchase: put its items back on the list and delete its debts."""
         with self._connection:
@@ -277,19 +313,46 @@ class Storage:
         )
 
     def settle_debts_between(self, group_id: int, person_a: int, person_b: int) -> int:
-        """Mark every unpaid debt between two people as paid, both directions.
+        """Mark every unpaid debt and payback between two people as settled, both directions.
 
-        Returns how many debts were marked.
+        Returns how many debts and paybacks were marked.
         """
+        now = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"
         with self._connection:
-            cursor = self._connection.execute(
-                "UPDATE debts SET settled_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"
+            debts = self._connection.execute(
+                f"UPDATE debts SET settled_at = {now}"
                 " WHERE settled_at IS NULL"
                 " AND trip_id IN (SELECT id FROM trips WHERE group_id = ?)"
                 " AND ((debtor_id = ? AND creditor_id = ?) OR (debtor_id = ? AND creditor_id = ?))",
                 (group_id, person_a, person_b, person_b, person_a),
             )
-        return cursor.rowcount
+            payments = self._connection.execute(
+                f"UPDATE payments SET settled_at = {now}"
+                " WHERE settled_at IS NULL AND group_id = ?"
+                " AND ((payer_id = ? AND payee_id = ?) OR (payer_id = ? AND payee_id = ?))",
+                (group_id, person_a, person_b, person_b, person_a),
+            )
+        return debts.rowcount + payments.rowcount
+
+    # --- Paybacks ---
+
+    def add_payment(self, group_id: int, payer_id: int, payee_id: int, amount_cents: int) -> Payment:
+        with self._connection:
+            cursor = self._connection.execute(
+                "INSERT INTO payments (group_id, payer_id, payee_id, amount_cents) VALUES (?, ?, ?, ?)",
+                (group_id, payer_id, payee_id, amount_cents),
+            )
+        return Payment(cursor.lastrowid, payer_id, payee_id, amount_cents, settled=False)
+
+    def unsettled_payments(self, group_id: int) -> list[Payment]:
+        rows = self._connection.execute(
+            "SELECT * FROM payments WHERE group_id = ? AND settled_at IS NULL ORDER BY id",
+            (group_id,),
+        ).fetchall()
+        return [
+            Payment(row["id"], row["payer_id"], row["payee_id"], row["amount_cents"], settled=False)
+            for row in rows
+        ]
 
     def _load_debts(self, condition: str, params: tuple) -> list[Debt]:
         """Load debts matching a WHERE condition (a fixed string from this file)."""

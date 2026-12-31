@@ -33,6 +33,7 @@ SAM = FakeUser(1002, "Sam")
 class Reply:
     text: str
     private: bool
+    file: object = None  # a discord.File, if the reply had an attachment
 
 
 class FakeChat:
@@ -70,7 +71,9 @@ class FakeChat:
 
         asyncio.run(invoke())
         call = interaction.response.send_message.call_args
-        return Reply(text=call.args[0], private=call.kwargs.get("ephemeral", False))
+        return Reply(
+            text=call.args[0], private=call.kwargs.get("ephemeral", False), file=call.kwargs.get("file")
+        )
 
 
 @pytest.fixture

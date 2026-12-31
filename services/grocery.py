@@ -1,14 +1,17 @@
 """The grocery service: every use case the bot offers, independent of Discord."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from datetime import date, datetime, timezone
+from dataclasses import dataclass, field, replace
 
 from core.balances import Balance, balance_between, net_balances
 from core.errors import GroceryError
 from core.items import clean_item_name, find_item, priced_total, unpriced
+from core.money import format_cents
 from core.models import Item, Person, SplitType, Trip
 from core.splitting import TripBreakdown, calculate_trip
-from storage.store import Storage
+from core.stats import SpendingStats, spending_stats
+from storage.store import NewItem, Storage
 
 MAX_PERSON_NAME_LENGTH = 32
 MAX_ITEMS_PER_ADD = 20
@@ -59,6 +62,11 @@ class LeaveResult:
 class ShoppingList:
     items: tuple[Item, ...]
     people: dict[int, Person]  # everyone in the group, by id, in join order
+    last_prices: dict[str, int] = field(default_factory=dict)  # lowercase name -> cents
+
+    def last_price(self, item: Item) -> int | None:
+        """What this item cost last time it was bought, if ever."""
+        return self.last_prices.get(item.name.lower())
 
     @property
     def total_cents(self) -> int:
@@ -93,6 +101,20 @@ class SettleResult:
 class HistoryReport:
     trips: tuple[Trip, ...]  # newest first
     people: dict[int, Person]
+
+
+@dataclass(frozen=True)
+class PaybackResult:
+    other: Person  # who was paid back
+    amount_cents: int
+    remaining: Balance | None  # what's still owed between the two; None if square now
+
+
+@dataclass(frozen=True)
+class StatsReport:
+    stats: SpendingStats
+    people: dict[int, Person]
+    since: date | None  # None means all time
 
 
 class GroceryService:
@@ -136,8 +158,9 @@ class GroceryService:
 
     def leave(self, group_id: int, actor: Person) -> LeaveResult:
         """Leave the group: only once settled up, and not while sole sharer of an item."""
-        if any(actor.id in (debt.debtor_id, debt.creditor_id)
-               for debt in self._storage.unsettled_debts(group_id)):
+        involved = [(d.debtor_id, d.creditor_id) for d in self._storage.unsettled_debts(group_id)]
+        involved += [(p.payer_id, p.payee_id) for p in self._storage.unsettled_payments(group_id)]
+        if any(actor.id in pair for pair in involved):
             raise GroceryError(
                 "You still owe or are owed money. Settle up first: /balance shows who, "
                 "and /settle clears it once you've paid each other back."
@@ -199,7 +222,11 @@ class GroceryService:
 
     def shopping_list(self, group_id: int) -> ShoppingList:
         people = {person.id: person for person in self._storage.list_people(group_id)}
-        return ShoppingList(items=tuple(self._storage.open_items(group_id)), people=people)
+        return ShoppingList(
+            items=tuple(self._storage.open_items(group_id)),
+            people=people,
+            last_prices=self._storage.last_prices(group_id),
+        )
 
     def add_items(
         self,
@@ -232,6 +259,37 @@ class GroceryService:
         item = self._find_open_item(group_id, actor, query)
         self._storage.set_item_price(item.id, price_cents)
         return self._storage.get_item(item.id)
+
+    def set_price_to_last(self, group_id: int, actor: Person, query: str) -> Item:
+        """Set an item's price to what it cost last time."""
+        item = self._find_open_item(group_id, actor, query)
+        last = self._storage.last_prices(group_id).get(item.name.lower())
+        if last is None:
+            raise GroceryError(f"I don't know what {item.name} cost before. Give a price, like 3.99.")
+        self._storage.set_item_price(item.id, last)
+        return self._storage.get_item(item.id)
+
+    def repeat_last_trip(self, group_id: int, actor: Person) -> list[Item]:
+        """Put everything from the last trip back on the list, split the same way, unpriced.
+
+        People who have since left are dropped from splits; "everyone" items go
+        to whoever is in the group now.
+        """
+        trip = self._storage.last_trip(group_id)
+        if trip is None:
+            raise GroceryError("No trips yet, so there's nothing to repeat.")
+        current = [person.id for person in self._storage.list_people(group_id)]
+        new_items = []
+        for item in trip.items:
+            adder = item.added_by if item.added_by in current else actor.id
+            if item.split_type is SplitType.EVERYONE:
+                members = current
+            elif item.split_type is SplitType.ME:
+                members = [adder]
+            else:
+                members = [person for person in item.split_among if person in current] or [actor.id]
+            new_items.append(NewItem(item.name, None, item.split_type, adder, tuple(members)))
+        return self._storage.add_item_batch(group_id, new_items)
 
     def exclude(self, group_id: int, actor: Person, query: str, ref: PersonRef) -> tuple[Item, Person]:
         """Leave someone out of an item's split."""
@@ -278,6 +336,13 @@ class GroceryService:
             raise GroceryError(
                 "Some of the last trip's debts were already settled, so it can't be undone."
             )
+        trip_pairs = {frozenset((debt.debtor_id, debt.creditor_id)) for debt in report.trip.debts}
+        if any(frozenset((p.payer_id, p.payee_id)) in trip_pairs
+               for p in self._storage.unsettled_payments(group_id)):
+            raise GroceryError(
+                "Someone has already paid back part of what they owe for the last trip, "
+                "so it can't be undone safely."
+            )
         self._storage.delete_trip(report.trip.id)
         return report
 
@@ -298,11 +363,25 @@ class GroceryService:
         people = {person.id: person for person in self._storage.list_people(group_id, include_left=True)}
         return HistoryReport(trips=tuple(trips), people=people)
 
+    def stats(self, group_id: int, this_month: bool = True, today: date | None = None) -> StatsReport:
+        """Spending statistics for this calendar month (UTC) or all time."""
+        today = today or datetime.now(timezone.utc).date()
+        since = today.replace(day=1) if this_month else None
+        trips = self._storage.trips_since(group_id, since.isoformat() if since else None)
+        people = {person.id: person for person in self._storage.list_people(group_id, include_left=True)}
+        return StatsReport(stats=spending_stats(trips), people=people, since=since)
+
+    def all_trip_reports(self, group_id: int) -> list[TripReport]:
+        """Every trip with its breakdown, oldest first (for exporting)."""
+        return [self._report(group_id, trip) for trip in self._storage.trips_since(group_id)]
+
     # --- Balances ---
 
     def balances(self, group_id: int) -> BalanceReport:
         """Who owes whom across all unsettled trips, netted per pair."""
-        balances = net_balances(self._storage.unsettled_debts(group_id))
+        balances = net_balances(
+            self._storage.unsettled_debts(group_id), self._storage.unsettled_payments(group_id)
+        )
         people = {person.id: person for person in self._storage.list_people(group_id, include_left=True)}
         return BalanceReport(balances=tuple(balances), people=people)
 
@@ -311,11 +390,41 @@ class GroceryService:
         other = self.resolve_person(group_id, ref)
         if other.id == actor.id:
             raise GroceryError("You can't settle up with yourself. Name the person you paid or who paid you.")
-        balance = balance_between(self._storage.unsettled_debts(group_id), actor.id, other.id)
+        balance = self._balance_between(group_id, actor.id, other.id)
         settled = self._storage.settle_debts_between(group_id, actor.id, other.id)
         if settled == 0:
             raise GroceryError(f"You and {other.display_name} are already square. Nothing to settle.")
         return SettleResult(other=other, balance=balance, debts_settled=settled)
+
+    def payback(self, group_id: int, actor: Person, ref: PersonRef, amount_cents: int) -> PaybackResult:
+        """Record that the actor paid someone back part (or all) of what they owe them."""
+        other = self.resolve_person(group_id, ref)
+        if other.id == actor.id:
+            raise GroceryError("You can't pay yourself back. Name the person you paid.")
+        owed = self._balance_between(group_id, actor.id, other.id)
+        if owed is None or owed.debtor_id != actor.id:
+            raise GroceryError(
+                f"You don't owe {other.display_name} anything right now. "
+                "If they paid you, they can run /payback."
+            )
+        if amount_cents > owed.amount_cents:
+            raise GroceryError(
+                f"You only owe {other.display_name} {format_cents(owed.amount_cents)}. "
+                f"If you paid it all, use /settle {other.display_name}."
+            )
+        self._storage.add_payment(group_id, actor.id, other.id, amount_cents)
+        remaining = self._balance_between(group_id, actor.id, other.id)
+        if remaining is None:  # paid exactly what was owed: tidy up as a settle
+            self._storage.settle_debts_between(group_id, actor.id, other.id)
+        return PaybackResult(other=other, amount_cents=amount_cents, remaining=remaining)
+
+    def _balance_between(self, group_id: int, person_a: int, person_b: int) -> Balance | None:
+        return balance_between(
+            self._storage.unsettled_debts(group_id),
+            person_a,
+            person_b,
+            self._storage.unsettled_payments(group_id),
+        )
 
     # --- Helpers ---
 

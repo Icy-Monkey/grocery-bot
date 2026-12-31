@@ -1,9 +1,13 @@
-"""Paying for groceries: /paid, /trip, /history, /undo-paid."""
+"""Paying for groceries: /paid, /trip, /history, /stats, /export, /undo-paid."""
+
+import io
+from typing import Literal
 
 import discord
 from discord import app_commands
 
 from bot import formatting
+from bot.exports import trips_csv
 from bot.commands.common import group_and_member, person_autocomplete, send
 from bot.parsing import parse_person
 from services.grocery import GroceryService
@@ -32,6 +36,25 @@ def register(tree: app_commands.CommandTree, service: GroceryService) -> None:
     async def history(interaction: discord.Interaction) -> None:
         group, _ = group_and_member(service, interaction)
         await send(interaction, formatting.history(service.history(group)))
+
+    @tree.command(name="stats", description="Spending totals: who paid, who it was for, top items")
+    @app_commands.guild_only()
+    @app_commands.describe(period="This month (default) or all time")
+    async def stats(interaction: discord.Interaction, period: Literal["month", "all"] = "month") -> None:
+        group, _ = group_and_member(service, interaction)
+        await send(interaction, formatting.stats(service.stats(group, this_month=period == "month")))
+
+    @tree.command(name="export", description="Download every trip as a spreadsheet (CSV) file")
+    @app_commands.guild_only()
+    async def export(interaction: discord.Interaction) -> None:
+        group, _ = group_and_member(service, interaction)
+        reports = service.all_trip_reports(group)
+        if not reports:
+            await send(interaction, "No trips yet, so there's nothing to export.", private=True)
+            return
+        file = discord.File(io.BytesIO(trips_csv(reports)), filename="grocery-trips.csv")
+        await send(interaction, f"Here are all {len(reports)} trips, one row per person per item.",
+                   private=True, file=file)
 
     @tree.command(name="undo-paid", description="Undo the last /paid and put its items back on the list")
     @app_commands.guild_only()

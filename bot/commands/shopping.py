@@ -1,4 +1,4 @@
-"""The shopping list: /add, /remove, /price, /list, /exclude, /split."""
+"""The shopping list: /add, /remove, /price, /list, /exclude, /split, /repeat."""
 
 import discord
 from discord import app_commands
@@ -40,7 +40,7 @@ def register(tree: app_commands.CommandTree, service: GroceryService) -> None:
         group, actor = group_and_member(service, interaction)
         cents = parse_cents(price) if price else None
         items = service.add_items(group, actor, parse_item_names(item), cents, parse_split(split))
-        await send(interaction, formatting.added(items, people_by_id(service, group)))
+        await send(interaction, formatting.added(items, service.shopping_list(group)))
 
     @tree.command(name="remove", description="Take an item off the list")
     @app_commands.guild_only()
@@ -53,11 +53,14 @@ def register(tree: app_commands.CommandTree, service: GroceryService) -> None:
 
     @tree.command(name="price", description="Set or change an item's price")
     @app_commands.guild_only()
-    @app_commands.describe(item=ITEM_HELP, amount="The price, e.g. 3.99")
+    @app_commands.describe(item=ITEM_HELP, amount="The price, e.g. 3.99, or 'last' for last time's price")
     @app_commands.autocomplete(item=suggest_items)
     async def price(interaction: discord.Interaction, item: str, amount: str) -> None:
         group, actor = group_and_member(service, interaction)
-        updated = service.set_price(group, actor, item, parse_cents(amount))
+        if amount.strip().lower() in ("last", "same"):
+            updated = service.set_price_to_last(group, actor, item)
+        else:
+            updated = service.set_price(group, actor, item, parse_cents(amount))
         await send(
             interaction,
             f"**{formatting.item_name(updated)}** is now {format_cents(updated.price_cents)}.",
@@ -91,3 +94,10 @@ def register(tree: app_commands.CommandTree, service: GroceryService) -> None:
         updated = service.change_split(group, actor, item, parse_split(who))
         split_text = formatting.describe_split(updated, people_by_id(service, group))
         await send(interaction, f"**{formatting.item_name(updated)}** is now split among {split_text}.")
+
+    @tree.command(name="repeat", description="Put everything from the last trip back on the list")
+    @app_commands.guild_only()
+    async def repeat(interaction: discord.Interaction) -> None:
+        group, actor = group_and_member(service, interaction)
+        items = service.repeat_last_trip(group, actor)
+        await send(interaction, formatting.repeated(items, service.shopping_list(group)))

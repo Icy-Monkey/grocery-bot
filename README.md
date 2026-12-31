@@ -18,7 +18,7 @@ fairly to the cent, and tracks who owes whom.
 |---|---|
 | `/join` | Join the group so you can be part of splits |
 | `/add <items> [price] [split]` | Add items. Separate several with commas: `/add milk, eggs, bread`. `split` is `everyone` (default), `me`, or names and @mentions: `split:Sam, Alex` |
-| `/price <item> <amount>` | Set or change a price: `/price milk 3.99` |
+| `/price <item> <amount>` | Set or change a price: `/price milk 3.99`, or `/price milk last` for last time's price |
 | `/remove <item>` | Take an item off the list |
 | `/list` | Show the list, prices, and who shares each item |
 | `/exclude <item> <person>` | Leave someone out of an item's split |
@@ -26,12 +26,17 @@ fairly to the cent, and tracks who owes whom.
 | `/paid [by]` | Record that you (or `by:Sam`) bought everything on the list. Shows who owes what and starts a fresh list. Refuses if an item has no price |
 | `/trip` | Show the breakdown of the last purchase |
 | `/history` | Recent trips, newest first, and what's still owed for each |
+| `/repeat` | Put everything from the last trip back on the list (same splits, no prices) |
 | `/undo-paid` | Undo the last `/paid` (only if none of its debts were settled) |
 | `/balance` | Who owes whom across all trips, netted per pair, plus your own totals |
 | `/settle <person>` | Mark everything between you and someone as paid back |
+| `/payback <person> <amount>` | Record that you paid someone back part of what you owe |
+| `/stats [period]` | Spending this month (or all time): who paid, each person's share, top items |
+| `/export` | Download every trip as a CSV spreadsheet (only you see it) |
 | `/leave` | Leave the group (once you're settled up). `/join` brings you back |
 | `/help` | Show all commands (only you see it) |
 | `/join-as <name>` | Test mode only: add a pretend roommate |
+| `/leave-as <name>` | Test mode only: make a pretend roommate leave |
 
 **Good to know**
 

@@ -198,3 +198,108 @@ def test_past_trips_still_name_people_who_left(service, group, people):
     service.leave(group, jackson)
 
     assert service.last_trip(group).people[jackson.id].display_name == "Jackson"
+
+
+# --- Partial paybacks ---
+
+
+@pytest.fixture
+def jackson_owes_sam_10(service, group, people):
+    jackson, sam, _ = people
+    only_jackson = SplitRequest(everyone=False, include_me=True)
+    service.add_items(group, jackson, ["steak"], 1000, only_jackson)
+    service.record_payment(group, payer=sam)
+    return jackson, sam
+
+
+def test_payback_part_of_a_debt(service, group, jackson_owes_sam_10):
+    jackson, sam = jackson_owes_sam_10
+
+    result = service.payback(group, jackson, PersonRef(name="Sam"), 400)
+
+    assert result.remaining.amount_cents == 600
+    [balance] = service.balances(group).balances
+    assert (balance.debtor_id, balance.creditor_id, balance.amount_cents) == (jackson.id, sam.id, 600)
+
+
+def test_payback_of_the_exact_amount_settles(service, group, jackson_owes_sam_10):
+    jackson, _ = jackson_owes_sam_10
+    service.payback(group, jackson, PersonRef(name="Sam"), 400)
+
+    result = service.payback(group, jackson, PersonRef(name="Sam"), 600)
+
+    assert result.remaining is None
+    assert service.balances(group).balances == ()
+    with pytest.raises(GroceryError, match="already square"):
+        service.settle(group, jackson, PersonRef(name="Sam"))
+
+
+def test_payback_refuses_overpaying_and_wrong_direction(service, group, jackson_owes_sam_10):
+    jackson, sam = jackson_owes_sam_10
+
+    with pytest.raises(GroceryError, match=r"only owe Sam \$10.00"):
+        service.payback(group, jackson, PersonRef(name="Sam"), 1001)
+    with pytest.raises(GroceryError, match="don't owe Jackson anything"):
+        service.payback(group, sam, PersonRef(name="Jackson"), 100)
+    with pytest.raises(GroceryError, match="pay yourself"):
+        service.payback(group, jackson, PersonRef(name="Jackson"), 100)
+
+
+def test_settle_after_partial_payback_reports_the_rest(service, group, jackson_owes_sam_10):
+    jackson, _ = jackson_owes_sam_10
+    service.payback(group, jackson, PersonRef(name="Sam"), 400)
+
+    result = service.settle(group, jackson, PersonRef(name="Sam"))
+
+    assert result.balance.amount_cents == 600
+    assert service.balances(group).balances == ()
+
+
+def test_undo_refused_after_a_partial_payback(service, group, jackson_owes_sam_10):
+    jackson, _ = jackson_owes_sam_10
+    service.payback(group, jackson, PersonRef(name="Sam"), 400)
+
+    with pytest.raises(GroceryError, match="already paid back part"):
+        service.undo_last_payment(group)
+
+
+def test_cannot_leave_with_a_partial_payback_outstanding(service, group, jackson_owes_sam_10):
+    jackson, sam = jackson_owes_sam_10
+    service.payback(group, jackson, PersonRef(name="Sam"), 400)
+
+    with pytest.raises(GroceryError, match="Settle up first"):
+        service.leave(group, sam)
+
+
+# --- Stats and export ---
+
+
+def test_stats_this_month_and_all_time(service, group, people, storage):
+    from datetime import date
+
+    jackson, sam, _ = people
+    service.add_items(group, jackson, ["milk"], 900, SplitRequest())
+    service.record_payment(group, payer=sam)
+    storage._connection.execute("UPDATE trips SET created_at = '2026-11-15T10:00:00Z'")
+    storage._connection.commit()
+    service.add_items(group, jackson, ["eggs"], 300, SplitRequest())
+    service.record_payment(group, payer=jackson)
+
+    month = service.stats(group, this_month=True, today=date(2026, 12, 20))
+    ever = service.stats(group, this_month=False, today=date(2026, 12, 20))
+
+    assert (month.stats.trip_count, month.stats.total_cents) == (1, 300)
+    assert month.since == date(2026, 12, 1)
+    assert (ever.stats.trip_count, ever.stats.total_cents, ever.since) == (2, 1200, None)
+
+
+def test_all_trip_reports_oldest_first(service, group, people):
+    jackson, sam, _ = people
+    service.add_items(group, jackson, ["milk"], 900, SplitRequest())
+    service.record_payment(group, payer=sam)
+    service.add_items(group, jackson, ["eggs"], 300, SplitRequest())
+    service.record_payment(group, payer=jackson)
+
+    reports = service.all_trip_reports(group)
+
+    assert [report.trip.items[0].name for report in reports] == ["milk", "eggs"]

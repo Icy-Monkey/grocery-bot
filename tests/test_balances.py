@@ -65,3 +65,36 @@ def test_outstanding_ignores_settled_debts():
     debts = [debt(SAM, JACKSON, 334), debt(ALEX, JACKSON, 333, settled=True)]
 
     assert outstanding_cents(debts) == 334
+
+
+# --- Partial paybacks ---
+
+
+def payment(payer, payee, cents, settled=False):
+    from core.models import Payment
+
+    return Payment(0, payer_id=payer, payee_id=payee, amount_cents=cents, settled=settled)
+
+
+def test_payback_reduces_what_you_owe():
+    debts = [debt(JACKSON, SAM, 1000)]
+
+    assert net_balances(debts, [payment(JACKSON, SAM, 400)]) == [Balance(JACKSON, SAM, 600)]
+
+
+def test_payback_of_everything_leaves_nothing():
+    assert net_balances([debt(JACKSON, SAM, 1000)], [payment(JACKSON, SAM, 1000)]) == []
+
+
+def test_settled_paybacks_are_ignored():
+    debts = [debt(JACKSON, SAM, 1000)]
+
+    assert net_balances(debts, [payment(JACKSON, SAM, 400, settled=True)]) == [Balance(JACKSON, SAM, 1000)]
+
+
+def test_payback_only_affects_its_own_pair():
+    debts = [debt(JACKSON, SAM, 1000), debt(ALEX, SAM, 500)]
+    payments = [payment(JACKSON, SAM, 250)]
+
+    assert balance_between(debts, JACKSON, SAM, payments) == Balance(JACKSON, SAM, 750)
+    assert balance_between(debts, ALEX, SAM, payments) == Balance(ALEX, SAM, 500)
