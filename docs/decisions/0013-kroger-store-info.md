@@ -48,7 +48,9 @@ for Locations and Products.
   Products are compared in whichever kind (volume, weight, count) most of
   them are sold by.
 - **Estimates, not prices.** Hints and the `/list` estimate never set a price
-  on the list: what you pay is what you enter. The estimate is labelled
+  on the list by themselves: what you pay is what you enter, or "store price"
+  if you choose the price the bot showed (remembered per person for 15
+  minutes in `services/chat.py`, like the other waiting state). The estimate is labelled
   "best matches" and lists what wasn't found.
 - **Defensive reading.** Kroger's JSON is read so a field of the wrong type is
   treated as missing (found by fuzzing: 20,000 random shapes, 9 kinds of crash
@@ -60,4 +62,3 @@ for Locations and Products.
 ## Later
 
 - Kroger login per person and "add the list to my Kroger cart".
-- "Use the store price" as an answer to "how much was it?".

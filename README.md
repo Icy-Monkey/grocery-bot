@@ -84,8 +84,8 @@ Then try `/find eggs`, or ask things like:
 - `@Grocery Bot whats the cheapest peanut butter` (ranked by price per ounce)
 - `@Grocery Bot what's cheaper, almond milk or oat milk?`
 
-Adding an item without a price shows what your store charges, and `/list`
-estimates what the unpriced items will cost. The free
+Adding an item without a price shows what your store charges (say **store
+price** to use it), and `/list` estimates what the unpriced items will cost. The free
 plan allows thousands of searches a day, and the bot reuses a search for 10
 minutes. Kroger's API can't place orders, so the bot only looks things up. See
 [decision 0013](docs/decisions/0013-kroger-store-info.md).

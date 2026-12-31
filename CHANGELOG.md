@@ -18,6 +18,8 @@ All notable changes to this project, newest first.
   "promo" price when nothing is on sale, so only a lower promo counts.
 - **Price hints:** adding an item without a price ends with what your store
   charges for it (several items are looked up at once).
+- **"store price":** after a hint or a store answer, saying "store price" or
+  "use that price" sets it (also with a split: "store price, just me").
 - **List estimate:** `/list` and "what's on the list?" add "About $36.49 more
   at QFC for 7 unpriced items". Nothing on the list changes.
 - **Cheapest:** "the cheapest milk", "whats the cheapest peanut butter" or
