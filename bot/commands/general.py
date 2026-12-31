@@ -15,5 +15,10 @@ def register(tree: app_commands.CommandTree) -> None:
     @tree.command(name="help", description="Show how to use the bot and every command")
     async def help_command(interaction: discord.Interaction) -> None:
         # Built from the registered commands, so new commands appear automatically.
-        commands = [(command.name, command.description) for command in tree.get_commands()]
+        # walk_commands includes subcommands; list "/reminders on" rather than the bare group.
+        commands = [
+            (command.qualified_name, command.description)
+            for command in tree.walk_commands()
+            if not isinstance(command, app_commands.Group)
+        ]
         await send(interaction, formatting.help_text(commands), private=True)

@@ -6,6 +6,8 @@ The rules themselves are tested in the core and service tests.
 
 import asyncio
 
+from discord import app_commands
+
 from conftest import JACKSON, SAM, make_bot
 
 
@@ -264,8 +266,10 @@ def test_help_lists_every_command_privately(chat):
     reply = chat.run("help")
 
     assert reply.private
-    for command in chat.bot.tree.get_commands():
-        assert f"`/{command.name}`" in reply.text
+    runnable = [c for c in chat.bot.tree.walk_commands() if not isinstance(c, app_commands.Group)]
+    assert len(runnable) > len(chat.bot.tree.get_commands())  # subcommands are counted
+    for command in runnable:
+        assert f"`/{command.qualified_name}`" in reply.text
     assert len(reply.text) <= 2000
 
 
@@ -410,6 +414,7 @@ def test_export_sends_a_csv_privately(chat):
     reply = chat.run("export")
 
     assert reply.private
+    assert "your 1 trip," in reply.text
     assert reply.file.filename == "grocery-trips.csv"
     rows = list(csv.DictReader(io.StringIO(reply.file.fp.read().decode("utf-8"))))
     assert [(row["person"], row["share"]) for row in rows] == [
@@ -427,3 +432,35 @@ def test_leave_as_only_for_pretend_roommates(chat, service):
     assert refused.text == "/leave-as only works on pretend roommates. Real members use /leave."
     assert refused.private
     assert make_bot(service, test_commands=False).tree.get_command("leave-as") is None
+
+
+def test_dates_are_discord_timestamps_so_everyone_sees_their_own_timezone():
+    from bot.formatting import local_date
+
+    # 2026-12-21 03:00 UTC is still the evening of the 20th in the US.
+    assert local_date("2026-12-21T03:00:00Z") == "<t:1797822000:d>"
+    assert local_date("2026-12-21T03:00:00Z", "D") == "<t:1797822000:D>"
+    assert local_date("not a date") == "not a date"  # unreadable: shown as-is (first 10 chars)
+
+
+def test_adding_something_already_listed_gives_a_heads_up(chat):
+    chat.run("join")
+    first = chat.run("add", item="milk")
+    assert "Already on the list" not in first.text
+
+    again = chat.run("add", item="Milk")
+    assert "Already on the list: **Milk** `#1` (everyone)" in again.text
+    assert "`/remove` the new one" in again.text
+
+    several = chat.run("add", item="eggs, eggs")  # two new ones: no heads-up about each other
+    assert "Already on the list" not in several.text
+
+
+def test_repeat_also_mentions_items_already_on_the_list(chat):
+    chat.run("join")
+    chat.run("add", item="milk", price="3")
+    chat.run("paid")
+    chat.run("add", item="milk")
+
+    reply = chat.run("repeat")
+    assert "Already on the list: **milk** `#2`" in reply.text

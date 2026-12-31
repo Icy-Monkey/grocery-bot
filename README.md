@@ -33,6 +33,7 @@ fairly to the cent, and tracks who owes whom.
 | `/payback <person> <amount>` | Record that you paid someone back part of what you owe |
 | `/stats [period]` | Spending this month (or all time): who paid, each person's share, top items |
 | `/export` | Download every trip as a CSV spreadsheet (only you see it) |
+| `/reminders on <day> <hour> [timezone]` | Post a weekly check-in in this channel: the list and who owes whom. `/reminders off` stops it, `/reminders status` shows it |
 | `/leave` | Leave the group (once you're settled up). `/join` brings you back |
 | `/help` | Show all commands (only you see it) |
 | `/join-as <name>` | Test mode only: add a pretend roommate |
@@ -49,6 +50,31 @@ fairly to the cent, and tracks who owes whom.
   the item, then in the order people joined.
 - Error messages are only visible to you. Everything else is posted for the
   group to see. The bot never pings anyone.
+
+## Try it without Discord
+
+The playground runs the bot's real commands in your terminal, so you can try
+everything before the bot is online (no token needed):
+
+```bash
+source venv/bin/activate
+python3 -m tools.try_bot --fresh
+```
+
+```
+Jackson> /join
+Jackson> /add milk price:3.99
+Jackson> :as Sam
+Sam> /join
+Sam> /paid
+```
+
+Type commands as in Discord. Text right after the command fills its first
+option (`/add milk` = `/add item:milk`), and other options use `name:value`.
+`:as <name>` switches person, `:tick <time>` posts weekly check-ins due at that
+time, `:help` lists the rest. Without `--fresh` it keeps `playground.db`
+between runs. Point it at a copy of the real database with `--db` to
+reproduce a bug.
 
 ## Setup
 
@@ -107,6 +133,7 @@ roommate pay. Set it back to `false` for real use and the command disappears.
 | `DISCORD_TOKEN is missing` / login failed | Paste the token from the Developer Portal's **Bot** tab into `.env` (reset it if unsure) |
 | Commands don't show up when typing `/` | Wait a minute, or restart the Discord app. Check the bot was invited with the `applications.commands` scope |
 | "You're not in the group yet" | Run `/join` first |
+| The weekly check-in never arrives | The bot needs **Send Messages** in that channel (check the channel's permission settings), and must be running at that hour (or within a day after) |
 
 ## Settings (`.env`)
 

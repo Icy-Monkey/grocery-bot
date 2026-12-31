@@ -17,6 +17,7 @@ from services.grocery import GroceryService
 from storage.store import Storage
 
 SERVER_ID = 111222333444555666
+CHANNEL_ID = 222333444555666777
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,7 @@ class FakeChat:
     def interaction(self, user: FakeUser = JACKSON, server_id: int | None = SERVER_ID) -> MagicMock:
         interaction = MagicMock()
         interaction.guild_id = server_id
+        interaction.channel_id = CHANNEL_ID
         interaction.user.id = user.account_id
         interaction.user.display_name = user.display_name
         interaction.response.is_done = MagicMock(return_value=False)
@@ -58,8 +60,11 @@ class FakeChat:
         return interaction
 
     def run(self, command_name: str, user: FakeUser = JACKSON, **options) -> Reply:
-        """Run a command as `user` and return the bot's reply."""
-        command = self.bot.tree.get_command(command_name)
+        """Run a command as `user` and return the bot's reply. Subcommands: "reminders on"."""
+        group_name, _, sub_name = command_name.partition(" ")
+        command = self.bot.tree.get_command(group_name)
+        if sub_name and command is not None:
+            command = command.get_command(sub_name)
         assert command is not None, f"/{command_name} isn't registered"
         interaction = self.interaction(user)
 

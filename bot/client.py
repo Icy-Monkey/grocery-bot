@@ -1,12 +1,15 @@
 """The Discord client: connects to Discord, registers commands, handles errors."""
 
 import logging
+from datetime import datetime, timezone
 
 import discord
 from discord import app_commands
+from discord.ext import tasks
 
 from bot.commands import register_commands
 from bot.commands.common import send
+from bot.reminder_loop import CHECK_EVERY_MINUTES, post_due_reminders
 from config import Settings
 from core.errors import GroceryError
 from services.grocery import GroceryService
@@ -47,11 +50,25 @@ class GroceryBot(discord.Client):
             allowed_mentions=discord.AllowedMentions.none(),
         )
         self.tree = GroceryCommandTree(self)
+        self.service = service
         register_commands(self.tree, service, settings)
 
     async def setup_hook(self) -> None:
-        """Runs once after logging in: send our command list to Discord."""
+        """Runs once after logging in: send our command list to Discord, start the reminder clock."""
         await self.tree.sync()
+        self.reminder_clock.start()
+
+    @tasks.loop(minutes=CHECK_EVERY_MINUTES)
+    async def reminder_clock(self) -> None:
+        """Every few minutes: post any weekly check-ins that are due."""
+        try:
+            await post_due_reminders(self, self.service, datetime.now(timezone.utc))
+        except Exception:
+            log.exception("Reminder check failed; trying again next time")
+
+    @reminder_clock.before_loop
+    async def _wait_until_ready(self) -> None:
+        await self.wait_until_ready()
 
     async def on_ready(self) -> None:
         """Runs when the bot is connected and ready."""

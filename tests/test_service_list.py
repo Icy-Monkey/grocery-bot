@@ -221,3 +221,14 @@ def test_repeat_drops_people_who_left(service, group, jackson, sam):
 def test_repeat_with_no_trips(service, group, jackson):
     with pytest.raises(GroceryError, match="nothing to repeat"):
         service.repeat_last_trip(group, jackson)
+
+
+def test_people_who_left_are_told_how_to_come_back(service, group):
+    service.join(group, 5005, "Robin")
+    robin = service.require_member(group, 5005)
+    service.leave(group, robin)
+
+    with pytest.raises(GroceryError, match="You left the group. Use /join to come back."):
+        service.require_member(group, 5005)
+    with pytest.raises(GroceryError, match="not in the group yet"):
+        service.require_member(group, 6006)

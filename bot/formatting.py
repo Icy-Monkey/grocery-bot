@@ -2,14 +2,18 @@
 anything computed here was already computed by core/ or services/."""
 
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 
 from discord.utils import escape_markdown
 
 from core.balances import PersonTotals, outstanding_cents, totals_for
+from core.items import same_name
 from core.models import Item, Person, SplitType
 from core.money import format_cents
+from core.reminders import DAYS, Reminder
 from services.grocery import (
     BalanceReport,
+    DueReminder,
     HistoryReport,
     JoinResult,
     LeaveResult,
@@ -28,6 +32,16 @@ def fit_message(text: str) -> str:
     if len(text) <= MAX_MESSAGE_LENGTH:
         return text
     return text[: MAX_MESSAGE_LENGTH - 2] + " …"
+
+
+def local_date(utc_text: str, style: str = "d") -> str:
+    """A Discord timestamp: each reader sees the date in their own timezone.
+    'd' is short (12/20/2026 in the US), 'D' is long (December 20, 2026)."""
+    try:
+        moment = datetime.fromisoformat(utc_text.replace("Z", "+00:00"))
+    except ValueError:
+        return utc_text[:10]
+    return f"<t:{int(moment.timestamp())}:{style}>"
 
 
 def name(person: Person) -> str:
@@ -100,9 +114,27 @@ def added(items: Sequence[Item], shopping: ShoppingList) -> str:
         last = shopping.last_price(item)
         if item.price_cents is None and last is not None:
             text += f" Last time it was {format_cents(last)}: `/price {item.name} last` to reuse it."
-        return text
-    listed = ", ".join(f"**{item_name(item)}**" for item in items)
-    return f"Added {len(items)} items: {listed}. Each is split among {split}."
+    else:
+        listed = ", ".join(f"**{item_name(item)}**" for item in items)
+        text = f"Added {len(items)} items: {listed}. Each is split among {split}."
+    return text + _already_listed(items, shopping)
+
+
+def _already_listed(new_items: Sequence[Item], shopping: ShoppingList) -> str:
+    """A heads-up when something added was already on the list (duplicates are allowed)."""
+    new_ids = {item.id for item in new_items}
+    notes = []
+    for item in new_items:
+        earlier = [other for other in same_name(shopping.items, item) if other.id not in new_ids]
+        if earlier:
+            listed = ", ".join(f"`#{other.id}` ({describe_split(other, shopping.people)})" for other in earlier)
+            notes.append(f"**{item_name(item)}** {listed}")
+    if not notes:
+        return ""
+    return (
+        f"\nAlready on the list: {'; '.join(notes)}. That's fine for separate items; "
+        "if it was a mistake, `/remove` the new one by its number."
+    )
 
 
 def shopping_list(shopping: ShoppingList) -> str:
@@ -151,7 +183,7 @@ def trip_details(report: TripReport) -> str:
     payer = _person(people, trip.paid_by)
     lines = [
         f"🧾 **Last trip:** {payer} paid **{format_cents(trip.total_cents)}** "
-        f"on {trip.created_at[:10]}"
+        f"on {local_date(trip.created_at, 'D')}"
     ]
     for item in trip.items:
         shares = ", ".join(
@@ -221,6 +253,11 @@ QUICK_START = (
 )
 
 
+def exported(trip_count: int) -> str:
+    trips = "your 1 trip" if trip_count == 1 else f"all {trip_count} trips"
+    return f"Here are {trips}, one row per person per item."
+
+
 def help_text(commands: Sequence[tuple[str, str]]) -> str:
     """The /help message, from (name, description) pairs of every registered command."""
     lines = ["🛒 **Grocery Bot**", QUICK_START, ""]
@@ -244,7 +281,7 @@ def history(report: HistoryReport) -> str:
         else:
             status = f"{format_cents(unpaid)} still owed"
         lines.append(
-            f"`{trip.created_at[:10]}` {_person(report.people, trip.paid_by)} paid "
+            f"{local_date(trip.created_at)} · {_person(report.people, trip.paid_by)} paid "
             f"**{format_cents(trip.total_cents)}** · {count} item{'s' if count != 1 else ''} · {status}"
         )
     lines.append("The latest trip in detail: `/trip`")
@@ -272,7 +309,7 @@ def repeated(items: Sequence[Item], shopping: ShoppingList) -> str:
     return (
         f"🔁 Put {len(items)} item{'s' if len(items) != 1 else ''} from the last trip back on the list: "
         f"{listed}. Prices are empty; `/price <item> last` reuses last time's price."
-    )
+    ) + _already_listed(items, shopping)
 
 
 def stats(report: StatsReport) -> str:
@@ -292,3 +329,45 @@ def stats(report: StatsReport) -> str:
         "**Top items:** " + " · ".join(f"{escape_markdown(n)} {format_cents(c)}" for n, c in figures.top_items),
     ]
     return "\n".join(lines)
+
+
+# --- Weekly reminders ---
+
+
+def hour_text(hour: int) -> str:
+    """18 -> '6pm', 0 -> '12am'."""
+    suffix = "am" if hour < 12 else "pm"
+    return f"{hour % 12 or 12}{suffix}"
+
+
+def reminder_schedule(reminder: Reminder) -> str:
+    day = DAYS[reminder.schedule.weekday].capitalize()
+    return f"every **{day} at {hour_text(reminder.schedule.hour)}** ({reminder.schedule.timezone}) in <#{reminder.channel_id}>"
+
+
+def reminder_on(reminder: Reminder) -> str:
+    return (
+        f"🔔 Weekly check-in is on: {reminder_schedule(reminder)}. "
+        "I'll post the shopping list and who owes whom. Turn it off with `/reminders off`."
+    )
+
+
+def reminder_status(reminder: Reminder | None) -> str:
+    if reminder is None:
+        return "🔕 Weekly check-ins are off. Turn them on with `/reminders on`."
+    return f"🔔 Weekly check-in: {reminder_schedule(reminder)}. Change it with `/reminders on`, or `/reminders off`."
+
+
+def reminder_off() -> str:
+    return "🔕 Weekly check-ins are off. Turn them back on any time with `/reminders on`."
+
+
+def weekly_reminder(due: DueReminder) -> str:
+    parts = ["🗓️ **Weekly grocery check-in**"]
+    if due.shopping.items:
+        parts.append(shopping_list(due.shopping))
+    else:
+        parts.append("The list is empty. Add what you need with `/add`.")
+    if due.balances.balances:
+        parts.append(balances(due.balances))
+    return "\n\n".join(parts)

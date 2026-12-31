@@ -33,6 +33,11 @@ def unpriced(items: Sequence[Item]) -> list[Item]:
     return [item for item in items if item.price_cents is None]
 
 
+def same_name(items: Sequence[Item], item: Item) -> list[Item]:
+    """Other items on the list with the same name (any capitalization)."""
+    return [other for other in items if other.id != item.id and other.name.casefold() == item.name.casefold()]
+
+
 def find_item(
     items: Sequence[Item], query: str, requester_id: int, names: Mapping[int, str]
 ) -> Item:

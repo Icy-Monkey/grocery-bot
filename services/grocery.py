@@ -1,5 +1,6 @@
 """The grocery service: every use case the bot offers, independent of Discord."""
 
+import logging
 from collections.abc import Sequence
 from datetime import date, datetime, timezone
 from dataclasses import dataclass, field, replace
@@ -9,6 +10,7 @@ from core.errors import GroceryError
 from core.items import clean_item_name, find_item, priced_total, unpriced
 from core.money import format_cents
 from core.models import Item, Person, SplitType, Trip
+from core.reminders import DAYS, Reminder, is_due, parse_timezone
 from core.splitting import TripBreakdown, calculate_trip
 from core.stats import SpendingStats, spending_stats
 from storage.store import NewItem, Storage
@@ -21,6 +23,8 @@ RESERVED_NAMES = {"me", "everyone", "all", "you"}
 
 # --- Inputs: how a chat adapter describes what the user typed ---
 
+
+log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class PersonRef:
@@ -117,6 +121,20 @@ class StatsReport:
     since: date | None  # None means all time
 
 
+@dataclass(frozen=True)
+class DueReminder:
+    """A weekly check-in to post now, with what it should say."""
+
+    group_id: int
+    channel_id: int
+    shopping: ShoppingList
+    balances: BalanceReport
+
+
+def _utc_text(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 class GroceryService:
     """Every use case, as plain method calls. Raises GroceryError for user mistakes."""
 
@@ -140,6 +158,8 @@ class GroceryService:
         """
         person = self._storage.find_person_by_discord_id(group_id, discord_user_id)
         if person is None:
+            if self._storage.find_person_by_discord_id(group_id, discord_user_id, include_left=True):
+                raise GroceryError("You left the group. Use /join to come back.")
             raise GroceryError("You're not in the group yet. Use /join first.")
         if current_name and current_name != person.display_name:
             self._storage.rename_person(person.id, current_name)
@@ -425,6 +445,56 @@ class GroceryService:
             person_b,
             self._storage.unsettled_payments(group_id),
         )
+
+    # --- Weekly reminders ---
+
+    def set_reminder(
+        self, group_id: int, channel_id: int, day: str, hour: int, timezone_name: str, now: datetime
+    ) -> Reminder:
+        """Turn on (or change) the weekly check-in. The first post is at the next scheduled time."""
+        day_key = day.strip().lower()
+        if day_key not in DAYS:
+            raise GroceryError(f"'{day}' isn't a day of the week. Try sunday.")
+        if not 0 <= hour <= 23:
+            raise GroceryError("The hour must be 0 to 23 (24-hour clock, e.g. 18 for 6pm).")
+        tz = parse_timezone(timezone_name.strip())
+        # Counting "now" as the last post means turning it on never posts a catch-up right away.
+        self._storage.set_reminder(group_id, channel_id, DAYS.index(day_key), hour, tz, _utc_text(now))
+        return self._storage.get_reminder(group_id)
+
+    def stop_reminder(self, group_id: int) -> None:
+        if not self._storage.delete_reminder(group_id):
+            raise GroceryError("Weekly reminders are already off.")
+
+    def reminder(self, group_id: int) -> Reminder | None:
+        return self._storage.get_reminder(group_id)
+
+    def due_reminders(self, now: datetime) -> list[DueReminder]:
+        """Every group whose weekly check-in should be posted now.
+
+        A setting that can't be read (say, a timezone this computer doesn't know)
+        is skipped with a warning, so it never blocks other servers' check-ins.
+        """
+        due = []
+        for reminder in self._storage.all_reminders():
+            try:
+                if not is_due(reminder.schedule, now, reminder.last_sent):
+                    continue
+            except (KeyError, ValueError):  # ZoneInfoNotFoundError is a KeyError
+                log.warning("Skipping unreadable reminder for group %s: %s", reminder.group_id, reminder.schedule)
+                continue
+            due.append(
+                DueReminder(
+                    group_id=reminder.group_id,
+                    channel_id=reminder.channel_id,
+                    shopping=self.shopping_list(reminder.group_id),
+                    balances=self.balances(reminder.group_id),
+                )
+            )
+        return due
+
+    def mark_reminder_sent(self, group_id: int, now: datetime) -> None:
+        self._storage.mark_reminder_sent(group_id, _utc_text(now))
 
     # --- Helpers ---
 

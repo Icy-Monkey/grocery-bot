@@ -53,8 +53,7 @@ def register(tree: app_commands.CommandTree, service: GroceryService) -> None:
             await send(interaction, "No trips yet, so there's nothing to export.", private=True)
             return
         file = discord.File(io.BytesIO(trips_csv(reports)), filename="grocery-trips.csv")
-        await send(interaction, f"Here are all {len(reports)} trips, one row per person per item.",
-                   private=True, file=file)
+        await send(interaction, formatting.exported(len(reports)), private=True, file=file)
 
     @tree.command(name="undo-paid", description="Undo the last /paid and put its items back on the list")
     @app_commands.guild_only()
