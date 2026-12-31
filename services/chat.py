@@ -23,6 +23,7 @@ from core.chat import (
     Intent,
     Join,
     NotUnderstood,
+    PaidBack,
     RecordPayment,
     RemoveItems,
     Rename,
@@ -45,7 +46,17 @@ from core.chat import (
 from core.errors import GroceryError
 from core.models import Item, Person
 from core.splitting import item_shares
-from services.grocery import BalanceReport, GroceryService, JoinResult, ShoppingList, SplitRequest, TripReport
+from services.grocery import (
+    BalanceReport,
+    GroceryService,
+    JoinResult,
+    PaybackResult,
+    PersonRef,
+    SettleResult,
+    ShoppingList,
+    SplitRequest,
+    TripReport,
+)
 
 EXPIRES = timedelta(minutes=15)  # how long the bot waits for an answer to its question
 
@@ -182,6 +193,34 @@ class NeedItems:
 
 
 @dataclass(frozen=True)
+class NeedPrices:
+    """'I paid', but some items have no price: ask for them one by one, then confirm."""
+
+    names: tuple[str, ...]
+    asking: str
+
+
+@dataclass(frozen=True)
+class AnsweredThen:
+    """An answer was used, and here's the next step (the next missing price, or 'shall I record it?')."""
+
+    item: ItemSummary
+    then: "ChatResult"
+
+
+@dataclass(frozen=True)
+class ConfirmPayback:
+    person: str
+    amount_cents: int | None  # None: everything they owe
+
+
+@dataclass(frozen=True)
+class PaybackRecorded:
+    result: SettleResult | PaybackResult
+    actor: Person
+
+
+@dataclass(frozen=True)
 class Problem:
     message: str
 
@@ -189,7 +228,7 @@ class Problem:
 ChatResult = (
     ItemsAdded | ItemUpdated | ItemsRemoved | PriceSet | SplitChanged | ListShown | BalancesShown | ConfirmPayment
     | PaymentRecorded | ConfirmGuess | ConfirmAddWithPrice | Joined | Declined | NeedAnswer | Understood | Problem
-    | QuestionAnswered | NeedItems | ItemRenamed
+    | QuestionAnswered | NeedItems | ItemRenamed | NeedPrices | AnsweredThen | ConfirmPayback | PaybackRecorded
 )
 
 
@@ -259,6 +298,7 @@ class _AskedAboutItem:
     item_id: int
     item_name: str
     asked_at: datetime
+    then_pay: bool = False  # asked for a price because they said "I paid": record it after
 
 
 @dataclass(frozen=True)
@@ -278,9 +318,11 @@ class ChatService:
         grocery: GroceryService,
         parse_split: Callable[[str], SplitRequest],
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        parse_person: Callable[[str, int], PersonRef] = lambda text, _me: PersonRef(discord_user_id=None, name=text),
     ) -> None:
         self._grocery = grocery
-        self._parse_split = parse_split  # the bot's parser: it knows Discord's <@123> mentions
+        self._parse_split = parse_split  # the bot's parsers: they know Discord's <@123> mentions
+        self._parse_person = parse_person
         self._clock = clock
         self._waiting: dict[tuple[int, int], _AskedAboutItem | _AskedYesNo | _AskedForItems] = {}
         # The item each person last added or changed, for "it's 4.99" or "I meant almond milk".
@@ -364,6 +406,8 @@ class ChatService:
             return BalancesShown(self._grocery.balances(group_id), actor)
         if isinstance(intent, RecordPayment):
             return self._payment(key, actor, confirmed)
+        if isinstance(intent, PaidBack):
+            return self._payback(key, actor, intent, confirmed)
         if isinstance(intent, AddItems):
             return self._add(key, actor, intent)
         if isinstance(intent, VagueAdd):
@@ -430,13 +474,25 @@ class ChatService:
         shopping = self._grocery.shopping_list(group_id)
         if not shopping.items:
             return Problem("The list is empty, so there's nothing to pay for.")
-        if shopping.unpriced:
-            names = ", ".join(item.name for item in shopping.unpriced)
-            return Problem(f"Before I record it, these need prices: {names}. Tell me like \"@me milk is 4.99\".")
+        if shopping.unpriced:  # ask for the missing prices one at a time, then confirm
+            first = shopping.unpriced[0]
+            self._waiting[key] = _AskedAboutItem(first.id, first.name, self._clock(), then_pay=True)
+            return NeedPrices(tuple(item.name for item in shopping.unpriced), first.name)
         if not confirmed:
             self._waiting[key] = _AskedYesNo(RecordPayment(), self._clock())
             return ConfirmPayment(len(shopping.items), shopping.total_cents)
         return PaymentRecorded(self._grocery.record_payment(group_id, actor))
+
+    def _payback(self, key: tuple[int, int], actor: Person, intent: PaidBack, confirmed: bool) -> ChatResult:
+        group_id, user_id = key
+        ref = self._parse_person(intent.person, user_id)
+        other = self._grocery.resolve_person(group_id, ref)  # check the name before asking
+        if not confirmed:
+            self._waiting[key] = _AskedYesNo(intent, self._clock())
+            return ConfirmPayback(other.display_name, intent.amount_cents)
+        if intent.amount_cents is None:
+            return PaybackRecorded(self._grocery.settle(group_id, actor, ref), actor)
+        return PaybackRecorded(self._grocery.payback(group_id, actor, ref, intent.amount_cents), actor)
 
     def _set_price(self, key: tuple[int, int], actor: Person, intent: SetPrice) -> ChatResult:
         group_id = key[0]
@@ -479,14 +535,19 @@ class ChatService:
             self._waiting[key] = waiting
             return NeedAnswer(waiting.item_name)
         item = self._grocery.open_item(group_id, waiting.item_id)
+        if details.skip and waiting.then_pay:
+            return Declined()  # "skip" a price they need for paying: don't record the payment yet
         if details.skip:
             return ItemUpdated(self._summary(group_id, item), changed=False)
         actor = self._grocery.require_member(group_id, user_id, display_name)
         try:
-            return ItemUpdated(self._apply(group_id, actor, item, details))
+            summary = self._apply(group_id, actor, item, details)
         except GroceryError:
             self._waiting[key] = waiting  # e.g. an unknown name in the split: let them try again
             raise
+        if waiting.then_pay:  # next missing price, or "shall I record it?"
+            return AnsweredThen(summary, self._payment(key, actor, confirmed=False))
+        return ItemUpdated(summary)
 
     def _question_while_asking(
         self, key: tuple[int, int], display_name: str, waiting: _AskedAboutItem, details: Details
@@ -500,7 +561,7 @@ class ChatService:
             summary = self._apply(group_id, actor, item, replace(details, question=None))
         else:
             summary = self._summary(group_id, item)
-        self._waiting[key] = _AskedAboutItem(item.id, summary.item.name, self._clock())
+        self._waiting[key] = replace(waiting, item_name=summary.item.name, asked_at=self._clock())
         topic = question_topic(details.question) or "other"
         return QuestionAnswered(topic, summary.item.name, summary, summary.last_price, updated, still_asking=True)
 

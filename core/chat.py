@@ -31,6 +31,14 @@ class AddItems:
 
 
 @dataclass(frozen=True)
+class PaidBack:
+    """'i paid sam back' (amount None: everything owed) or 'i venmoed sam $5'."""
+
+    person: str
+    amount_cents: int | None = None
+
+
+@dataclass(frozen=True)
 class Rename:
     """'rename milk to oat milk'; old=None: 'I meant almond milk' (the item they were just talking about)."""
 
@@ -107,7 +115,7 @@ class AskedQuestion:
 
 Intent = (
     AddItems | RemoveItems | SetPrice | ChangeSplit | ShowList | ShowBalances | RecordPayment | Join | Help
-    | Greeting | Thanks | AskedQuestion | VagueAdd | Rename
+    | Greeting | Thanks | AskedQuestion | VagueAdd | Rename | PaidBack
 )
 
 
@@ -294,6 +302,8 @@ def understand(text: str) -> Intent | NotUnderstood:
     message = clean_message(text)
     if not message or _GREETING.match(message):
         return Greeting()
+    if paid_back := _paid_back(message):
+        return paid_back
     for pattern, intent in ((_THANKS, Thanks()), (_HELP, Help()), (_JOIN, Join()), (_PAID, RecordPayment())):
         if pattern.match(message):
             return intent
@@ -327,6 +337,30 @@ def understand(text: str) -> Intent | NotUnderstood:
     if (topic := question_topic(message)) and (text.strip().endswith("?") or QUESTION_WORDS.match(message)):
         return AskedQuestion(topic, _question_item(message))
     return NotUnderstood(_guess(message))
+
+
+_PERSON = r"(?:<@!?\d+>|@?[a-z][\w'.-]*)"
+_PAID_BACK = re.compile(
+    rf"^(?:i|we)\s+(?:just\s+)?(?:paid|sent|gave|venmo'?d|venmoed|zelled|cash\s*apped|paid\s+back)\s+(?P<who>{_PERSON})"
+    rf"(?:\s+back)?(?:\s+(?P<amount>\$?\s?{_NUMBER}(?:\s*(?:dollars?|bucks))?))?(?:\s+back)?(?:\s+for\s+.+)?$"
+    rf"|^(?:i|we)\s+(?:just\s+)?(?:paid|sent|gave)\s+(?P<amount2>\$?\s?{_NUMBER}(?:\s*(?:dollars?|bucks))?)\s+(?:back\s+)?to\s+"
+    rf"(?P<who2>{_PERSON})(?:\s+back)?$"
+    rf"|^(?:i'?m\s+|we'?re\s+)?(?:settled?(?:\s+up)?|square|even|all\s+square)\s+with\s+(?P<who3>{_PERSON})(?:\s+now)?$",
+    I,
+)
+
+
+def _paid_back(message: str) -> PaidBack | None:
+    """'i paid sam back', 'i venmoed sam $5', 'sent 10 to alex', 'settled up with sam'."""
+    match = _PAID_BACK.match(message)
+    if not match:
+        return None
+    who = (match.group("who") or match.group("who2") or match.group("who3")).lstrip("@")
+    if not who.startswith("<@") and (not _looks_like_people(who) or who.lower() in
+                                     {"for", "everything", "it", "all", "back", "the", "groceries", "everyone"}):
+        return None
+    amount = match.group("amount") or match.group("amount2")
+    return PaidBack(who, _price(amount.replace("$", "").strip()) if amount else None)
 
 
 _RENAME = re.compile(

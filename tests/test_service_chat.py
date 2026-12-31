@@ -8,6 +8,10 @@ from bot.parsing import parse_split
 from core.chat import AddItems
 from core.models import SplitType
 from services.chat import (
+    AnsweredThen,
+    ConfirmPayback,
+    NeedPrices,
+    PaybackRecorded,
     EXPIRES,
     BalancesShown,
     ChatService,
@@ -240,10 +244,23 @@ def test_saying_no_to_paying_records_nothing(chat, service, group):
     assert len(open_items(service, group)) == 1
 
 
-def test_paying_needs_prices_first(chat, service, group):
+def test_paying_asks_for_missing_prices_one_by_one(chat, service, group):
     say(chat, group, "add milk, eggs")
-    problem = say(chat, group, "I paid")
-    assert isinstance(problem, Problem) and "milk, eggs" in problem.message
+    assert say(chat, group, "I paid") == NeedPrices(("milk", "eggs"), "milk")
+    after_milk = say(chat, group, "4.99")
+    assert isinstance(after_milk, AnsweredThen) and after_milk.then == NeedPrices(("eggs",), "eggs")
+    after_eggs = say(chat, group, "3")
+    assert after_eggs.then == ConfirmPayment(2, 799)
+    assert isinstance(say(chat, group, "yes"), PaymentRecorded)
+    assert open_items(service, group) == ()
+
+
+def test_skipping_a_needed_price_stops_the_payment(chat, service, group):
+    say(chat, group, "add milk")
+    say(chat, group, "skip")
+    say(chat, group, "I paid")
+    assert say(chat, group, "skip") == Declined()
+    assert len(open_items(service, group)) == 1
 
 
 def test_unclear_messages_ask_and_yes_does_it(chat, service, group):
@@ -459,3 +476,24 @@ def test_it_is_per_person(chat, service, group):
     say(chat, group, "add bread for 3 split evenly")
     problem = say(chat, group, "make it 5", account=SAM_ACCOUNT, name="Sam")
     assert isinstance(problem, Problem) and "Which item" in problem.message
+
+
+
+def test_paying_someone_back_asks_then_records(chat, service, group):
+    say(chat, group, "add pizza for 30 split evenly")
+    say(chat, group, "I paid", account=SAM_ACCOUNT, name="Sam")
+    say(chat, group, "yes", account=SAM_ACCOUNT, name="Sam")  # Jackson and Alex each owe Sam $10
+    assert say(chat, group, "i venmoed sam 4 bucks") == ConfirmPayback("Sam", 400)
+    paid = say(chat, group, "yes")
+    assert isinstance(paid, PaybackRecorded) and paid.result.remaining.amount_cents == 600
+    say(chat, group, "settled up with sam")
+    assert isinstance(say(chat, group, "yes"), PaybackRecorded)
+    jackson = service.require_member(group, JACKSON_ACCOUNT)
+    balances = service.balances(group).balances
+    assert balances, "Alex still owes Sam"
+    assert all(jackson.id not in (b.debtor_id, b.creditor_id) for b in balances)  # Jackson is square
+
+
+def test_paying_back_someone_unknown_explains(chat, group):
+    problem = say(chat, group, "i paid zed back")
+    assert isinstance(problem, Problem) and "zed" in problem.message.lower()

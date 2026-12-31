@@ -8,6 +8,7 @@ change the patterns in core/chat.py until it passes.
 import pytest
 
 from core.chat import (
+    PaidBack,
     Rename,
     VagueAdd,
     AddItems,
@@ -207,7 +208,6 @@ def test_other_requests(text, intent_type):
     ("shwo", ShowList()),
     ("what is the meaning of life", None),
     ("the weather is nice today and I like turtles", None),
-    ("I paid Sam back $5", None),  # paybacks aren't something chat does yet: never record a trip by mistake
 ])
 def test_unclear_messages_get_a_guess(text, guess):
     assert understand(text) == NotUnderstood(guess)
@@ -308,3 +308,17 @@ def test_adding_with_amounts_prices_and_people(text, intent):
 ])
 def test_corrections(text, intent):
     assert understand(text) == intent
+
+
+@pytest.mark.parametrize("text, intent", [
+    ("I paid Sam back $5", PaidBack("Sam", 500)),
+    ("i paid sam back", PaidBack("sam")),
+    ("i venmoed alex 12 bucks", PaidBack("alex", 1200)),
+    ("sent 10 to sam", None),  # needs "I"
+    ("i sent $10 to sam", PaidBack("sam", 1000)),
+    ("settled up with <@1002>", PaidBack("<@1002>")),
+    ("i paid for everything", RecordPayment()),  # paying for the list, not paying someone back
+])
+def test_paying_someone_back(text, intent):
+    result = understand(text)
+    assert result == intent if intent else not isinstance(result, PaidBack)

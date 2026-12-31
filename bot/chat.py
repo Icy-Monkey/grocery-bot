@@ -15,14 +15,16 @@ from discord.utils import escape_markdown
 
 from bot import formatting
 from bot.formatting import describe_split, fit_message, item_name, price_text
-from core.chat import AddItems, Help, Join, RecordPayment, RemoveItems, ShowBalances, ShowList
+from core.chat import AddItems, Help, Join, PaidBack, RecordPayment, RemoveItems, ShowBalances, ShowList
 from core.money import format_cents
 from services.chat import (
+    AnsweredThen,
     BalancesShown,
     ChatResult,
     ChatService,
     ConfirmAddWithPrice,
     ConfirmGuess,
+    ConfirmPayback,
     ConfirmPayment,
     Declined,
     ItemsAdded,
@@ -34,6 +36,8 @@ from services.chat import (
     ListShown,
     NeedAnswer,
     NeedItems,
+    NeedPrices,
+    PaybackRecorded,
     PaymentRecorded,
     PriceSet,
     Problem,
@@ -42,7 +46,7 @@ from services.chat import (
     Understood,
 )
 from ai.ollama import OllamaReader
-from services.grocery import GroceryService
+from services.grocery import GroceryService, PaybackResult
 
 log = logging.getLogger(__name__)
 
@@ -137,6 +141,9 @@ def describe(intent: object) -> str:
         return "add you to the group"
     if isinstance(intent, Help):
         return "show what I can do"
+    if isinstance(intent, PaidBack):
+        amount = f" {format_cents(intent.amount_cents)}" if intent.amount_cents else ""
+        return f"record that you paid **{escape_markdown(intent.person)}** back{amount}"
     return "do that"
 
 
@@ -203,6 +210,22 @@ def reply_text(result: ChatResult, me: str = "@Grocery Bot") -> str:
         return result.message
     if isinstance(result, QuestionAnswered):
         return _question_reply(result)
+    if isinstance(result, NeedPrices):
+        listed = ", ".join(f"**{escape_markdown(name)}**" for name in result.names)
+        return (
+            f"Almost! I need a price for {listed} before I can record it. "
+            f"How much was **{escape_markdown(result.asking)}**? (Say **skip** to stop.)"
+        )
+    if isinstance(result, AnsweredThen):
+        return f"Got it: {summary_line(result.item)}\n{reply_text(result.then, me)}"
+    if isinstance(result, ConfirmPayback):
+        who = f"**{escape_markdown(result.person)}**"
+        what = f"**{format_cents(result.amount_cents)}**" if result.amount_cents else "everything you owe them"
+        return f"Just to check: you paid {who} back {what}? Say **yes** or **no**."
+    if isinstance(result, PaybackRecorded):
+        if isinstance(result.result, PaybackResult):
+            return formatting.paid_back(result.result, result.actor)
+        return formatting.settled(result.result, result.actor)
     if isinstance(result, NeedItems):
         what = f"for {escape_markdown(result.topic)}" if result.topic else "on the list"
         return f"Sure! What do you need {what}? List them like `tortillas, ground beef, salsa`."
