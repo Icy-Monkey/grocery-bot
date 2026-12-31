@@ -88,3 +88,18 @@ def test_two_longer_names_still_ask_for_the_number():
 def test_part_of_a_word_does_not_count():
     with pytest.raises(GroceryError):
         find_item([item(1, "buttermilk", 10)], "milk", 10, {})
+
+
+@pytest.mark.parametrize("raw, clean", [
+    ("milk", "milk"), ("7up", "7up"), ("jalapeño", "jalapeño"), ("🍌", "🍌"), ("2% milk", "2% milk"),
+    ("milk <@123>", "milk"), ("<@!123> eggs", "eggs"), ("bread @everyone", "bread"), ("`chips`", "chips"),
+    ("salsa <#987> <@&55>", "salsa"),
+])
+def test_clean_item_name_keeps_real_names(raw, clean):
+    assert clean_item_name(raw) == clean
+
+
+@pytest.mark.parametrize("raw", ["4.99", "-1", "( )", "#", "?!", "<@123>", "@everyone", "``", "2 3", "* _ ~"])
+def test_clean_item_name_refuses_non_names(raw):
+    with pytest.raises(GroceryError):
+        clean_item_name(raw)
