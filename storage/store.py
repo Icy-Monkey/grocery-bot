@@ -377,6 +377,29 @@ class Storage:
                 (group_id, channel_id, weekday, hour, timezone, last_sent_at),
             )
 
+    def save_kroger_login(self, person_id: int, refresh_token: str, linked_at: str) -> None:
+        """Remember (or replace) a person's Kroger login for their cart."""
+        with self._connection:
+            self._connection.execute(
+                "INSERT INTO kroger_logins (person_id, refresh_token, linked_at) VALUES (?, ?, ?)"
+                " ON CONFLICT (person_id) DO UPDATE SET refresh_token = excluded.refresh_token,"
+                " linked_at = excluded.linked_at",
+                (person_id, refresh_token, linked_at),
+            )
+
+    def kroger_login(self, person_id: int) -> str | None:
+        """A person's saved Kroger refresh token, or None if they haven't linked Kroger."""
+        row = self._connection.execute(
+            "SELECT refresh_token FROM kroger_logins WHERE person_id = ?", (person_id,)
+        ).fetchone()
+        return row["refresh_token"] if row else None
+
+    def delete_kroger_login(self, person_id: int) -> bool:
+        """Forget a person's Kroger login. True if there was one."""
+        with self._connection:
+            cursor = self._connection.execute("DELETE FROM kroger_logins WHERE person_id = ?", (person_id,))
+        return cursor.rowcount > 0
+
     def delete_reminder(self, group_id: int) -> bool:
         with self._connection:
             cursor = self._connection.execute("DELETE FROM reminders WHERE group_id = ?", (group_id,))
