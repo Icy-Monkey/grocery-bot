@@ -61,6 +61,28 @@ your computer. Do this once on each computer that runs the bot:
 Any computer from the last few years with 8 GB of memory or more is enough.
 To turn the AI off, put `CHAT_AI_MODEL=` (empty) in `.env`.
 
+### Turning on store prices (optional)
+
+The bot can look things up at your **Fred Meyer or QFC** (or any Kroger-owned
+store): price, sale price, size, aisle and whether it's in stock. It uses
+Kroger's free public API. Do this once:
+
+1. Make a free account at <https://developer.kroger.com> and register an app.
+   Pick **Production**, and the **Products** and **Locations** APIs.
+2. Copy the app's Client ID and Client Secret into `.env` (never into
+   `.env.example`, which is shared on GitHub):
+   ```
+   KROGER_CLIENT_ID=...
+   KROGER_CLIENT_SECRET=...
+   ```
+3. Restart the bot. Its log says `Store info is on: connected to Kroger`.
+4. In Discord, pick your store: `/store zip:98105 chain:QFC`.
+
+Then try `/find eggs`, or ask `@Grocery Bot do they have oat milk?`. The free
+plan allows thousands of searches a day, and the bot reuses a search for 10
+minutes. Kroger's API can't place orders, so the bot only looks things up. See
+[decision 0013](docs/decisions/0013-kroger-store-info.md).
+
 ## Commands
 
 | Command | What it does |
@@ -83,6 +105,8 @@ To turn the AI off, put `CHAT_AI_MODEL=` (empty) in `.env`.
 | `/stats [period]` | Spending this month (or all time): who paid, each person's share, top items |
 | `/export` | Download every trip as a CSV spreadsheet (only you see it) |
 | `/reminders on <day> <hour> [timezone]` | Post a weekly check-in in this channel: the list and who owes whom. `/reminders off` stops it, `/reminders status` shows it |
+| `/store [zip] [chain] [number]` | Pick your Fred Meyer or QFC: `/store zip:98105 chain:QFC` saves the nearest and lists others; `number:2` picks the second. `/store` alone shows your store |
+| `/find <item>` | Price, sale, size, aisle and stock at your store: `/find Lactaid 2% milk` (needs a Kroger app key, see above) |
 | `/leave` | Leave the group (once you're settled up). `/join` brings you back |
 | `/help` | Show all commands (only you see it) |
 | `/join-as <name>` | Test mode only: add a pretend roommate |
@@ -193,13 +217,16 @@ roommate pay. Set it back to `false` for real use and the command disappears.
 | `ENABLE_TEST_COMMANDS` | `true` turns on `/join-as` | `false` |
 | `BACKUP_DIR` | Where a copy of the database is saved at every start | `backups` |
 | `BACKUP_KEEP` | How many backups to keep (`0` turns them off) | `10` |
+| `KROGER_CLIENT_ID` | Kroger app's client ID, turns on `/store` and `/find` | empty (off) |
+| `KROGER_CLIENT_SECRET` | Kroger app's client secret (secret!) | empty |
 
 ## How it's built
 
 ```
 Discord → bot/ ──→ services/ ──→ core/     (rules and money math, plain Python)
           │                 └──→ storage/  (SQLite and migrations)
-          └──→ ai/                         (optional local AI model, via Ollama)
+          ├──→ ai/                         (optional local AI model, via Ollama)
+          └──→ stores/                     (optional store info from Kroger's API)
 ```
 
 | Folder | Its one job |
@@ -209,6 +236,7 @@ Discord → bot/ ──→ services/ ──→ core/     (rules and money math, 
 | `core/` | Splitting, rounding, balances and list rules, with no Discord or SQL |
 | `storage/` | Saving and loading. `storage/migrations/` holds numbered SQL files |
 | `ai/` | Asking a local AI model what a chat message means. No Discord, no database |
+| `stores/` | Asking a grocery store's API (Kroger) for stores and products. No Discord, no database |
 | `config.py` | Reads `.env`, the only place settings come from |
 | `tests/` | Automated tests, run with `pytest` |
 | `docs/` | The [spec](docs/specs/v1.md) and [decision notes](docs/decisions/) explaining each design choice |

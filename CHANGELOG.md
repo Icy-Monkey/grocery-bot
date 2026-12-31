@@ -2,6 +2,21 @@
 
 All notable changes to this project, newest first.
 
+## [v1.6] Real store info from Fred Meyer and QFC (Kroger)
+
+- `/store zip:98105 chain:QFC` picks the group's store (nearest first, others
+  listed by number). `/store` alone shows it.
+- `/find <item>`: the top 3 matches at your store with price, sale price,
+  size, aisle and stock. Plain products rank above flavours you didn't ask
+  for ("1% milk" isn't chocolate milk).
+- Chat questions like "do they have one percent?", "does qfc have oat milk?"
+  and "how much is cream cheese" are answered with your store's real data.
+- New `stores/` layer (standard library only) with its own architecture rule;
+  migration 005 saves each group's store; `KROGER_CLIENT_ID` /
+  `KROGER_CLIENT_SECRET` settings (off when empty).
+- Checked against the live API: Kroger repeats the regular price as the
+  "promo" price when nothing is on sale, so only a lower promo counts.
+
 ## [v1.5] Chat that copes with real messages
 
 From trying v1.4 in Discord and three rounds of test conversations.
