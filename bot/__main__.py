@@ -7,8 +7,10 @@ import discord
 from bot.client import GroceryBot
 from config import load_settings
 from services.grocery import GroceryService
+from services.store import StoreService
 from storage.backup import backup_database
 from storage.store import Storage
+from stores.kroger import KrogerClient
 
 log = logging.getLogger("bot")
 
@@ -23,7 +25,11 @@ def main() -> None:
     storage = Storage.open(settings.database_path)
     try:
         # log_handler=None: logging is already set up above, so don't add a second handler.
-        GroceryBot(settings, GroceryService(storage)).run(settings.discord_token, log_handler=None)
+        catalog = None
+        if settings.kroger_client_id and settings.kroger_client_secret:
+            catalog = KrogerClient(settings.kroger_client_id, settings.kroger_client_secret)
+        stores = StoreService(storage, catalog)
+        GroceryBot(settings, GroceryService(storage), stores).run(settings.discord_token, log_handler=None)
     finally:
         storage.close()
 

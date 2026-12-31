@@ -11,6 +11,7 @@ from core.items import same_name
 from core.models import Item, Person, SplitType
 from core.money import format_cents
 from core.reminders import DAYS, Reminder
+from core.store import StoreLocation, StoreProduct
 from services.grocery import (
     BalanceReport,
     DueReminder,
@@ -23,6 +24,7 @@ from services.grocery import (
     ShoppingList,
     TripReport,
 )
+from services.store import FindResult
 
 MAX_MESSAGE_LENGTH = 2000  # Discord's limit for one message
 
@@ -372,3 +374,58 @@ def weekly_reminder(due: DueReminder) -> str:
     if due.balances.balances:
         parts.append(balances(due.balances))
     return "\n\n".join(parts)
+
+
+# --- The group's store (/store, /find) ---
+
+
+def store_line(store: StoreLocation) -> str:
+    return f"**{escape_markdown(store.short_name)}** ({escape_markdown(store.address)})"
+
+
+def store_chosen(store: StoreLocation, nearby: Sequence[StoreLocation], zip_code: str) -> str:
+    lines = [f"🏪 Your store is now {store_line(store)}. Try `/find eggs`."]
+    others = [(number, other) for number, other in enumerate(nearby, start=1) if other != store]
+    if others:
+        lines.append("\nOther stores nearby:")
+        lines += [f"{number}. {store_line(other)}" for number, other in others]
+        lines.append(f"Switch with `/store zip:{zip_code} number:2` (or another number).")
+    return "\n".join(lines)
+
+
+def store_status(store: StoreLocation | None) -> str:
+    if store is None:
+        return "No store picked yet. Pick one with `/store zip:98105 chain:QFC` (your zip code, and Fred Meyer or QFC)."
+    return f"🏪 Your store is {store_line(store)}. Change it with `/store zip:<your zip>`."
+
+
+def product_line(product: StoreProduct) -> str:
+    """'**QFC 1% Lowfat Milk Half Gallon** (1/2 gal): $2.89 · Aisle 100'"""
+    text = f"**{escape_markdown(product.description)}**"
+    if product.size:
+        text += f" ({escape_markdown(product.size)})"
+    best = product.best_price_cents
+    if best is None:
+        price = "price not listed"
+    elif best != product.price_cents and product.price_cents is not None:
+        price = f"**{format_cents(best)}** on sale (usually {format_cents(product.price_cents)})"
+    else:
+        price = f"**{format_cents(best)}**"
+    details = [price]
+    if product.aisle:
+        details.append(escape_markdown(product.aisle))
+    if product.out_of_stock:
+        details.append("⚠️ out of stock")
+    elif (product.stock or "").upper() == "LOW":
+        details.append("only a few left")
+    return f"{text}: " + " · ".join(details)
+
+
+def found(result: FindResult) -> str:
+    where = escape_markdown(result.store.short_name)
+    query = escape_markdown(result.query)
+    if not result.products:
+        return f"I couldn't find **{query}** at {where}. Try other words, like a brand or a simpler name."
+    lines = [f"🔎 **{query}** at {where}:"]
+    lines += [f"{number}. {product_line(product)}" for number, product in enumerate(result.products, start=1)]
+    return "\n".join(lines)

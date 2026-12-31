@@ -1,0 +1,86 @@
+"""/store and /find through the bot, with a fake Kroger (no internet)."""
+
+import pytest
+
+from conftest import FakeChat
+from core.store import StoreLocation, StoreProduct
+from bot.client import GroceryBot
+from config import Settings
+from services.store import StoreService
+
+U_VILLAGE = StoreLocation("70500807", "QFC", "Quality Food Center - University Village", "2746 NE 45th St, Seattle, WA 98105")
+WALLINGFORD = StoreLocation("70500869", "QFC", "Quality Food Center - Wallingford", "4500 Wallingford Ave N, Seattle, WA 98103")
+KIRKLAND = StoreLocation("70100391", "FRED", "Fred Meyer - Fred Meyer Kirkland", "12221 120th Ave NE, Kirkland, WA 98034")
+
+
+class FakeCatalog:
+    def find_stores(self, zip_code, chain=None, limit=5):
+        return [s for s in (U_VILLAGE, WALLINGFORD, KIRKLAND) if chain is None or s.chain == chain]
+
+    def search(self, term, location_id=None, limit=10):
+        return [
+            StoreProduct("1", "", "Kroger 1% Lowfat Chocolate Milk Half Gallon", "Kroger", "1/2 gal", 309, None, "Aisle 100", "HIGH"),
+            StoreProduct("2", "", "QFC 1% Lowfat Milk Half Gallon", "QFC", "1/2 gal", 289, None, "Aisle 100", "HIGH"),
+            StoreProduct("3", "", "Simple Truth Natural Large Brown Eggs", "Simple Truth", "18 ct", 679, 600, "Aisle 22", None),
+            StoreProduct("4", "", "Lactaid 2% Milk", "Lactaid", "96 fl oz", 699, None, "Aisle 100", "TEMPORARILY_OUT_OF_STOCK"),
+        ]
+
+
+def bot_with(storage, service, catalog) -> FakeChat:
+    settings = Settings(discord_token="fake-token", database_path="unused.db", enable_test_commands=False)
+    return FakeChat(GroceryBot(settings, service, StoreService(storage, catalog)), service)
+
+
+@pytest.fixture
+def shop(storage, service):
+    return bot_with(storage, service, FakeCatalog())
+
+
+def test_short_store_names():
+    assert U_VILLAGE.short_name == "QFC - University Village"
+    assert KIRKLAND.short_name == "Fred Meyer - Kirkland"
+
+
+def test_pick_the_nearest_store_and_see_the_others(shop):
+    reply = shop.run("store", zip="98105", chain="qfc")
+    assert "Your store is now **QFC - University Village**" in reply.text and not reply.private
+    assert "1. " not in reply.text and "2. **QFC - Wallingford**" in reply.text
+    assert "Kirkland" not in reply.text  # only QFC
+
+
+def test_pick_another_number_then_check(shop):
+    shop.run("store", zip="98105", number=2)
+    status = shop.run("store")
+    assert "Your store is **QFC - Wallingford**" in status.text and status.private
+
+
+def test_number_too_big(shop):
+    reply = shop.run("store", zip="98105", chain="Fred Meyer", number=3)
+    assert reply.private and "only 1 stores" in reply.text
+
+
+def test_find_shows_price_sale_aisle_and_stock(shop):
+    shop.run("store", zip="98105", chain="QFC")
+    reply = shop.run("find", item="1% milk")
+    lines = reply.text.splitlines()
+    assert lines[0] == "🔎 **1% milk** at QFC - University Village:"
+    assert lines[1] == "1. **QFC 1% Lowfat Milk Half Gallon** (1/2 gal): **$2.89** · Aisle 100"  # plain beats chocolate
+    eggs = shop.run("find", item="eggs").text
+    assert "**$6.00** on sale (usually $6.79) · Aisle 22" in eggs
+    assert "⚠️ out of stock" in shop.run("find", item="lactaid").text
+
+
+def test_find_before_picking_a_store(shop):
+    reply = shop.run("find", item="eggs")
+    assert reply.private and "Pick your store first" in reply.text
+
+
+def test_without_an_app_key(storage, service):
+    off = bot_with(storage, service, None)
+    assert "KROGER_CLIENT_ID" in off.run("find", item="eggs").text
+    assert "KROGER_CLIENT_ID" in off.run("store", zip="98105").text
+    assert "No store picked yet" in off.run("store").text
+
+
+def test_bot_without_stores_at_all(chat):
+    assert "KROGER_CLIENT_ID" in chat.run("find", item="eggs").text

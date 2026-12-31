@@ -2,13 +2,17 @@
 
 from discord import app_commands
 
-from bot.commands import balances, general, members, paying, reminders, shopping
+from bot.commands import balances, general, members, paying, reminders, shopping, store
 from config import Settings
 from services.grocery import GroceryService
+from services.store import StoreService
 
 
 def register_commands(
-    tree: app_commands.CommandTree, service: GroceryService, settings: Settings
+    tree: app_commands.CommandTree,
+    service: GroceryService,
+    settings: Settings,
+    stores: StoreService | None = None,
 ) -> None:
     """Add every slash command to the bot's command tree."""
     general.register(tree)
@@ -17,3 +21,4 @@ def register_commands(
     paying.register(tree, service)
     balances.register(tree, service)
     reminders.register(tree, service)
+    store.register(tree, service, stores)

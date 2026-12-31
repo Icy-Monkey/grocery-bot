@@ -39,6 +39,10 @@ class StoreService:
         self._catalog = catalog
 
     @property
+    def catalog(self) -> StoreCatalog | None:
+        return self._catalog
+
+    @property
     def connected(self) -> bool:
         """True if a store API is set up (an app key is in .env)."""
         return self._catalog is not None
@@ -67,12 +71,19 @@ class StoreService:
 
     def find(self, group_id: int, query: str, limit: int = 3) -> FindResult:
         """The best matches for an item at the group's store, with price, sale, aisle and stock."""
-        catalog = self._require_catalog()
+        return self.find_at(self.require_store(group_id), query, limit)
+
+    def require_store(self, group_id: int) -> StoreLocation:
+        self._require_catalog()
         store = self._storage.get_store(group_id)
         if store is None:
             raise GroceryError(NO_STORE)
-        search = _search_words(query)
-        products = catalog.search(search, store.location_id, limit=10)
+        return store
+
+    def find_at(self, store: StoreLocation, query: str, limit: int = 3) -> FindResult:
+        """Like find, for a store you already have. Never touches the database, so the bot
+        can run it on a helper thread while it waits for the store (SQLite stays on one thread)."""
+        products = self._require_catalog().search(_search_words(query), store.location_id, limit=10)
         return FindResult(store, query, best_matches(products, query, limit))
 
     def _require_catalog(self) -> StoreCatalog:

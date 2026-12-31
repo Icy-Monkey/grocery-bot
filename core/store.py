@@ -23,9 +23,19 @@ CHAINS = {
 @dataclass(frozen=True)
 class StoreLocation:
     location_id: str  # Kroger's id for one store, like "70100023"
-    chain: str  # "FRED MEYER", "QFC", ...
+    chain: str  # "FRED", "QFC", ... (as Kroger sends it)
     name: str  # "Fred Meyer - Ballard"
     address: str  # "915 NW 45th St, Seattle, WA 98107"
+
+    @property
+    def short_name(self) -> str:
+        """The name people use: 'Quality Food Center - Wallingford' -> 'QFC - Wallingford',
+        'Fred Meyer - Fred Meyer Kirkland' -> 'Fred Meyer - Kirkland'."""
+        name = self.name.replace("Quality Food Center", "QFC")
+        chain, dash, place = name.partition(" - ")
+        if dash and place.startswith(chain + " "):
+            place = place[len(chain) + 1:]
+        return f"{chain}{dash}{place}"
 
 
 @dataclass(frozen=True)
