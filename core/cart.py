@@ -16,7 +16,9 @@ from core.store import StoreProduct, quantity
 def code_from_redirect(pasted: str) -> tuple[str, str]:
     """The (code, state) from the address Kroger sent the shopper to after logging in:
     'http://localhost:8000/callback?code=abc&state=xyz' (the whole address, or just its ?code=... part)."""
-    text = pasted.strip().strip("<>`'\"")
+    # The address may come with words around it ("here: http://...") or in Discord's <...> or `...`
+    found = re.search(r"[^\s<>`'\"]*(?:code|error)=[^\s<>`'\"]*", pasted)
+    text = found.group(0) if found else ""
     query = urllib.parse.urlsplit(text).query if "://" in text else text.lstrip("?")
     values = urllib.parse.parse_qs(query)
     if values.get("error"):

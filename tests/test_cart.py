@@ -16,6 +16,8 @@ STATE = "a1B2c3D4e5F6g7H8"
     f"`http://localhost:8000/callback?state={STATE}&code=abc123`",
     f"?code=abc123&state={STATE}",
     f"code=abc123&state={STATE}",
+    f"here you go: http://localhost:8000/callback?code=abc123&state={STATE} thanks!",
+    f"http://localhost:8000/callback?code=abc123&state={STATE}\n",
 ])
 def test_the_code_and_state_come_out_of_the_pasted_address(pasted):
     assert code_from_redirect(pasted) == ("abc123", STATE)
