@@ -8,6 +8,11 @@ from bot.parsing import parse_split
 from core.chat import AddItems
 from core.models import SplitType
 from services.chat import (
+    AnsweredThen,
+    ConfirmPayback,
+    NeedPrices,
+    NextToPay,
+    PaybackRecorded,
     EXPIRES,
     BalancesShown,
     ChatService,
@@ -16,14 +21,17 @@ from services.chat import (
     ConfirmPayment,
     Declined,
     ItemsAdded,
+    ItemRenamed,
     ItemsRemoved,
     ItemUpdated,
     Joined,
     ListShown,
     NeedAnswer,
+    NeedItems,
     PaymentRecorded,
     PriceSet,
     Problem,
+    QuestionAnswered,
     SplitChanged,
     Understood,
 )
@@ -237,10 +245,23 @@ def test_saying_no_to_paying_records_nothing(chat, service, group):
     assert len(open_items(service, group)) == 1
 
 
-def test_paying_needs_prices_first(chat, service, group):
+def test_paying_asks_for_missing_prices_one_by_one(chat, service, group):
     say(chat, group, "add milk, eggs")
-    problem = say(chat, group, "I paid")
-    assert isinstance(problem, Problem) and "milk, eggs" in problem.message
+    assert say(chat, group, "I paid") == NeedPrices(("milk", "eggs"), "milk")
+    after_milk = say(chat, group, "4.99")
+    assert isinstance(after_milk, AnsweredThen) and after_milk.then == NeedPrices(("eggs",), "eggs")
+    after_eggs = say(chat, group, "3")
+    assert after_eggs.then == ConfirmPayment(2, 799)
+    assert isinstance(say(chat, group, "yes"), PaymentRecorded)
+    assert open_items(service, group) == ()
+
+
+def test_skipping_a_needed_price_stops_the_payment(chat, service, group):
+    say(chat, group, "add milk")
+    say(chat, group, "skip")
+    say(chat, group, "I paid")
+    assert say(chat, group, "skip") == Declined()
+    assert len(open_items(service, group)) == 1
 
 
 def test_unclear_messages_ask_and_yes_does_it(chat, service, group):
@@ -346,3 +367,216 @@ def test_like_is_not_a_brand(chat, service, group):
 
 def test_yes_or_no_never_needs_the_ai(chat, group):
     assert not chat.needs_reading(group, JACKSON_ACCOUNT, "no")
+
+
+# --- Questions ---
+
+
+def test_the_screenshot_answer_applies_the_split_and_kind_and_keeps_asking(chat, service, group):
+    say(chat, group, "can you add milk to the list")
+    result = say(chat, group, "it will be for me, and do they have one percent?")
+    assert isinstance(result, QuestionAnswered) and result.topic == "store"
+    assert result.updated and result.still_asking
+    [milk] = open_items(service, group)
+    assert (milk.name, milk.split_type) == ("1% milk", SplitType.ME)
+    assert isinstance(say(chat, group, "3.49"), ItemUpdated)  # still waiting for the price
+    assert open_items(service, group)[0].price_cents == 349
+
+
+def test_how_much_is_it_usually_gives_last_price(chat, service, group):
+    say(chat, group, "add milk for 4.99 split evenly")
+    service.record_payment(group, service.require_member(group, JACKSON_ACCOUNT))
+    say(chat, group, "add milk")
+    result = say(chat, group, "how much is it usually?")
+    assert result.topic == "price" and result.last_price == 499 and result.still_asking
+    assert say(chat, group, "same").item.item.price_cents == 499
+
+
+def test_store_questions_while_asking_keep_waiting(chat, service, group):
+    say(chat, group, "add coffee")
+    for question in ("what brands are there", "is it cheaper at walmart"):
+        result = say(chat, group, question)
+        assert isinstance(result, QuestionAnswered) and result.topic == "store", question
+    assert isinstance(say(chat, group, "ok just 8.99"), ItemUpdated)
+    assert open_items(service, group)[0].price_cents == 899
+
+
+def test_questions_as_new_messages(chat, service, group):
+    say(chat, group, "add milk for 4.99")
+    say(chat, group, "skip")
+    milk = say(chat, group, "how much is milk?")
+    assert (milk.topic, milk.item.item.price_cents) == ("price", 499)
+    assert say(chat, group, "does kroger have oat milk?") == QuestionAnswered("store", "oat milk")
+    assert say(chat, group, "how much is it?") == QuestionAnswered("price")
+
+
+def test_ai_cannot_turn_a_store_question_into_balances(chat, service, group):
+    result = chat.handle(group, JACKSON_ACCOUNT, "Jackson", "is it cheaper at walmart", reading=ai("show_balances"))
+    assert isinstance(result, QuestionAnswered)
+
+
+# --- Adding ---
+
+
+def test_a_price_for_each_item(chat, service, group):
+    result = say(chat, group, "add eggs for 3.99 and milk for 4.50")
+    assert isinstance(result, ItemsAdded) and not result.ask_price
+    assert {item.name: item.price_cents for item in open_items(service, group)} == {"eggs": 399, "milk": 450}
+
+
+def test_stuff_for_tacos_asks_which_items(chat, service, group):
+    assert say(chat, group, "we need stuff for tacos") == NeedItems("tacos")
+    assert open_items(service, group) == ()
+    say(chat, group, "tortillas, ground beef and salsa")
+    assert [item.name for item in open_items(service, group)] == ["tortillas", "ground beef", "salsa"]
+
+
+def test_the_ai_keeps_the_amount_and_split_the_patterns_found(chat, service, group):
+    chat.handle(group, JACKSON_ACCOUNT, "Jackson", "add a dozen eggs", reading=ai("add", ["eggs"]))
+    chat.handle(group, JACKSON_ACCOUNT, "Jackson", "skip")
+    chat.handle(group, JACKSON_ACCOUNT, "Jackson", "put chips on there for sam and alex", reading=ai("add", ["chips"]))
+    eggs, chips = open_items(service, group)
+    assert eggs.name == "eggs (dozen)" and len(chips.split_among) == 2
+
+
+def test_the_ai_cannot_drop_a_price_the_patterns_found(chat, service, group):
+    chat.handle(group, JACKSON_ACCOUNT, "Jackson", "add eggs for 3 split evenly", reading=ai("add", ["eggs"]))
+    assert open_items(service, group)[0].price_cents == 300
+
+
+def test_the_ai_writing_dozen_eggs_keeps_eggs_dozen(chat, service, group):
+    chat.handle(group, JACKSON_ACCOUNT, "Jackson", "add a dozen eggs", reading=ai("add", ["dozen eggs"]))
+    assert open_items(service, group)[0].name == "eggs (dozen)"
+
+
+def test_what_do_we_have_so_far_shows_the_list(chat, group):
+    assert isinstance(say(chat, group, "what do we have so far"), ListShown)
+
+
+# --- Corrections ---
+
+
+def test_rename_and_i_meant(chat, service, group):
+    say(chat, group, "add milk for 4.99 split evenly")
+    renamed = say(chat, group, "rename milk to oat milk")
+    assert isinstance(renamed, ItemRenamed) and renamed.old_name == "milk"
+    say(chat, group, "oops i meant almond milk")
+    [milk] = open_items(service, group)
+    assert (milk.name, milk.price_cents) == ("almond milk", 499)
+
+
+def test_it_means_the_last_item_you_worked_on(chat, service, group):
+    say(chat, group, "add bread for 3 split evenly")
+    assert isinstance(say(chat, group, "make it 3.50"), PriceSet)
+    assert isinstance(say(chat, group, "actually it's just for me"), SplitChanged)
+    [bread] = open_items(service, group)
+    assert (bread.price_cents, bread.split_type) == (350, SplitType.ME)
+
+
+def test_it_is_per_person(chat, service, group):
+    say(chat, group, "add bread for 3 split evenly")
+    problem = say(chat, group, "make it 5", account=SAM_ACCOUNT, name="Sam")
+    assert isinstance(problem, Problem) and "Which item" in problem.message
+
+
+
+def test_paying_someone_back_asks_then_records(chat, service, group):
+    say(chat, group, "add pizza for 30 split evenly")
+    say(chat, group, "I paid", account=SAM_ACCOUNT, name="Sam")
+    say(chat, group, "yes", account=SAM_ACCOUNT, name="Sam")  # Jackson and Alex each owe Sam $10
+    assert say(chat, group, "i venmoed sam 4 bucks") == ConfirmPayback("Sam", 400)
+    paid = say(chat, group, "yes")
+    assert isinstance(paid, PaybackRecorded) and paid.result.remaining.amount_cents == 600
+    say(chat, group, "settled up with sam")
+    assert isinstance(say(chat, group, "yes"), PaybackRecorded)
+    jackson = service.require_member(group, JACKSON_ACCOUNT)
+    balances = service.balances(group).balances
+    assert balances, "Alex still owes Sam"
+    assert all(jackson.id not in (b.debtor_id, b.creditor_id) for b in balances)  # Jackson is square
+
+
+def test_paying_back_someone_unknown_explains(chat, group):
+    problem = say(chat, group, "i paid zed back")
+    assert isinstance(problem, Problem) and "zed" in problem.message.lower()
+
+
+# --- Small talk and unclear messages ---
+
+
+def test_lol_is_not_something_to_buy_when_the_ai_agrees(chat, group):
+    result = chat.handle(group, JACKSON_ACCOUNT, "Jackson", "asdfgh", reading=ai("unclear"))
+    assert result == Understood("not understood")
+
+
+def test_small_talk_and_whose_turn(chat, group):
+    assert say(chat, group, "who are you") == Understood("who", "Jackson")
+    assert say(chat, group, "tell me a joke") == Understood("joke", "Jackson")
+    assert say(chat, group, "who's paying this time?") == NextToPay(None)
+
+
+# --- Found in the second round of trying it ---
+
+
+def test_a_huge_price_is_explained_not_a_crash(chat, group):
+    assert not chat.needs_reading(group, JACKSON_ACCOUNT, "add milk for 1000000")
+    problem = say(chat, group, "add milk for 1000000")
+    assert isinstance(problem, Problem) and "too big" in problem.message
+
+
+def test_spinach_finds_spinach_one_bag(chat, service, group):
+    say(chat, group, "can u add like 3 avocados and a bag of spinach")
+    assert isinstance(say(chat, group, "the spinach is 3"), PriceSet)
+    assert isinstance(say(chat, group, "actually make the spinach just for me"), SplitChanged)
+    names = {item.name: item.price_cents for item in open_items(service, group)}
+    assert names == {"avocados (3)": None, "spinach (1 bag)": 300}
+
+
+def test_milk_finds_lactaid_milk_after_the_brand_is_added(chat, service, group):
+    say(chat, group, "add milk")
+    say(chat, group, "Lactaid 2%")
+    assert isinstance(say(chat, group, "milk is 4.99"), PriceSet)
+
+
+def test_heading_to_the_store_is_not_an_item(chat, service, group):
+    assert say(chat, group, "ok i'm heading to the store, i'll get everything") == Understood("shopping", "Jackson")
+    assert open_items(service, group) == ()
+
+
+def test_brands_with_and(chat, service, group):
+    say(chat, group, "add ice cream")
+    say(chat, group, "ben and jerry's, 5.49")
+    assert open_items(service, group)[0].name == "ben and jerry's ice cream"
+
+
+def test_how_much_is_everything_shows_the_list(chat, group):
+    assert isinstance(say(chat, group, "how much is everything so far?"), ListShown)
+
+
+def test_bare_add_asks_what(chat, group):
+    assert say(chat, group, "add") == NeedItems()
+    assert say(chat, group, "remove") == Understood("not understood")
+
+
+def test_a_choice_is_not_a_brand(chat, service, group):
+    say(chat, group, "add butter")
+    say(chat, group, "what's usually cheaper, salted or unsalted")
+    say(chat, group, "salted, 4.79, everyone")
+    assert open_items(service, group)[0].name == "salted butter"
+
+
+def test_shouting_is_lowercased(chat, service, group):
+    say(chat, group, "ADD MILK")
+    assert open_items(service, group)[0].name == "milk"
+
+
+def test_split_three_ways_while_asked_about_another_item(chat, service, group):
+    say(chat, group, "add wine for 15 split with sam")
+    say(chat, group, "add chips")
+    assert isinstance(say(chat, group, "split the wine three ways"), SplitChanged)
+    wine, chips = open_items(service, group)
+    assert (wine.split_type, chips.name) == (SplitType.EVERYONE, "chips")
+
+
+def test_anything_else_we_need_shows_the_list(chat, group):
+    for text in ("anything else we need?", "do we need anything"):
+        assert isinstance(say(chat, group, text), ListShown), text

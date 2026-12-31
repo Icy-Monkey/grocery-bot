@@ -32,7 +32,13 @@ Lactaid 2%, 4.99, everyone
 - Say it all at once to skip the questions: `add eggs for 3.50, just for me`.
 - Other things it understands: `milk is 4.99`, `the chips are for me and Sam`,
   `take the bread off`, `what's on the list?`, `who owes what?`, `I paid`
-  (it asks you to confirm first), `count me in`, `help`.
+  (it asks you to confirm first, and for any missing prices), `count me in`, `help`.
+- More: `add a dozen eggs`, `add eggs for 3.99 and milk for 4.50`,
+  `we need stuff for tacos`, `rename milk to oat milk`, `oops I meant almond milk`,
+  `make it 5`, `i venmoed sam 8 bucks`, `who's paying this time?`,
+  `how much is milk usually?`. Answers can be loose: `folgers i guess, around 9 bucks`.
+- It can't check stores yet (stock, prices, aisles). It says so honestly; a store
+  connection is planned for later.
 - If it isn't sure, it asks: "Are you asking me to add paper towels to the
   list?" Say yes or no. If it can't tell at all, it says so and shows examples.
 - It understands with word patterns, plus (optionally) a **free AI model that

@@ -12,7 +12,7 @@ from ai.ollama import OllamaReader
 from bot import chat
 from bot.commands import register_commands
 from bot.commands.common import send
-from bot.parsing import parse_split
+from bot.parsing import parse_person, parse_split
 from bot.reminder_loop import CHECK_EVERY_MINUTES, post_due_reminders
 from config import Settings
 from core.errors import GroceryError
@@ -56,7 +56,7 @@ class GroceryBot(discord.Client):
         )
         self.tree = GroceryCommandTree(self)
         self.service = service
-        self.chat = ChatService(service, parse_split)
+        self.chat = ChatService(service, parse_split, parse_person=parse_person)
         # A free AI model on this computer that helps read @mentions; None = word patterns only.
         self.reader = OllamaReader(settings.chat_ai_model, settings.chat_ai_url) if settings.chat_ai_model else None
         register_commands(self.tree, service, settings)

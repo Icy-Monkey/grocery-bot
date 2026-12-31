@@ -42,3 +42,25 @@ repeat the item, its price and how it's split.
 Ordering groceries, store prices and aisles (a Kroger or similar store API)
 are future work (spec section 8). The item name and price the chat collects
 are what such an API would need later.
+
+## Update (v1.5, 2026-12-30)
+
+After trying it in Discord ("it will be for me, and do they have one
+percent?" was read as a split with a person called "do they have one
+percent") and three rounds of test conversations:
+
+- **Answers are read part by part** (commas, question marks, "and do ...").
+  Each part is a price, a split, "same as last time", a skip, a question, or
+  the brand. Split names must look like names.
+- **Questions get honest answers.** Last time's price if known; "I can't check
+  stores yet" for stock, brands, sizes and other stores. The store connection
+  stays future work (spec section 8).
+- **The bot remembers each person's last item** (15 minutes, in memory) so
+  "it" and "I meant ..." work.
+- **Money still needs a yes.** "I paid" (after asking for missing prices),
+  paybacks and settle-ups all confirm first.
+- **Looser item lookup** in `core.items.find_item`: exact name first, then the
+  name without its amount, then the name as a whole word in a longer name
+  ("milk" in "Lactaid 2% milk"). Two matches still ask for the number. This
+  affects the slash commands too, on purpose: the chat adds amounts and brands
+  to names, and `/price milk` should still work.

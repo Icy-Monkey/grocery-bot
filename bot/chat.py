@@ -7,38 +7,48 @@ pulls the text out of the message and turns the result into a reply.
 """
 
 import asyncio
+import itertools
 import logging
 import re
 
 import discord
+from discord.utils import escape_markdown
 
 from bot import formatting
 from bot.formatting import describe_split, fit_message, item_name, price_text
-from core.chat import AddItems, Help, Join, RecordPayment, RemoveItems, ShowBalances, ShowList
+from core.chat import AddItems, Help, Join, PaidBack, RecordPayment, RemoveItems, ShowBalances, ShowList
 from core.money import format_cents
 from services.chat import (
+    AnsweredThen,
     BalancesShown,
     ChatResult,
     ChatService,
     ConfirmAddWithPrice,
     ConfirmGuess,
+    ConfirmPayback,
     ConfirmPayment,
     Declined,
     ItemsAdded,
     ItemSummary,
+    ItemRenamed,
     ItemsRemoved,
     ItemUpdated,
     Joined,
     ListShown,
     NeedAnswer,
+    NeedItems,
+    NeedPrices,
+    NextToPay,
+    PaybackRecorded,
     PaymentRecorded,
     PriceSet,
     Problem,
+    QuestionAnswered,
     SplitChanged,
     Understood,
 )
 from ai.ollama import OllamaReader
-from services.grocery import GroceryService
+from services.grocery import GroceryService, PaybackResult
 
 log = logging.getLogger(__name__)
 
@@ -133,6 +143,9 @@ def describe(intent: object) -> str:
         return "add you to the group"
     if isinstance(intent, Help):
         return "show what I can do"
+    if isinstance(intent, PaidBack):
+        amount = f" {format_cents(intent.amount_cents)}" if intent.amount_cents else ""
+        return f"record that you paid **{escape_markdown(intent.person)}** back{amount}"
     return "do that"
 
 
@@ -155,6 +168,8 @@ def reply_text(result: ChatResult, me: str = "@Grocery Bot") -> str:
     if isinstance(result, ItemUpdated):
         lead = "Got it! Updated" if result.changed else "Okay, leaving it as is"
         return f"{lead}: {summary_line(result.item)}"
+    if isinstance(result, ItemRenamed):
+        return f"Renamed **{escape_markdown(result.old_name)}**: {summary_line(result.item)}"
     if isinstance(result, PriceSet):
         return f"Price set: {summary_line(result.item)}"
     if isinstance(result, SplitChanged):
@@ -190,11 +205,39 @@ def reply_text(result: ChatResult, me: str = "@Grocery Bot") -> str:
         return "Okay, I won't."
     if isinstance(result, NeedAnswer):
         return (
-            f"Sorry, I didn't catch that. For **{result.item_name}**, tell me the kind, the price or who shares it "
-            f"(like `Lactaid 2%, 4.99, everyone`), or say **skip**."
+            f"Sorry, I didn't catch that. For **{escape_markdown(result.item_name)}**, tell me the kind, the price or "
+            f"who shares it (like `{example_answer(result.item_name)}`), or say **skip**."
         )
     if isinstance(result, Problem):
         return result.message
+    if isinstance(result, QuestionAnswered):
+        return _question_reply(result)
+    if isinstance(result, NeedPrices):
+        listed = ", ".join(f"**{escape_markdown(name)}**" for name in result.names)
+        return (
+            f"Almost! I need a price for {listed} before I can record it. "
+            f"How much was **{escape_markdown(result.asking)}**? (Say **skip** to stop.)"
+        )
+    if isinstance(result, AnsweredThen):
+        return f"Got it: {summary_line(result.item)}\n{reply_text(result.then, me)}"
+    if isinstance(result, ConfirmPayback):
+        who = f"**{escape_markdown(result.person)}**"
+        what = f"**{format_cents(result.amount_cents)}**" if result.amount_cents else "everything you owe them"
+        return f"Just to check: you paid {who} back {what}? Say **yes** or **no**."
+    if isinstance(result, PaybackRecorded):
+        if isinstance(result.result, PaybackResult):
+            return formatting.paid_back(result.result, result.actor)
+        return formatting.settled(result.result, result.actor)
+    if isinstance(result, NextToPay):
+        if result.person is None:
+            return "Everyone's square right now, so anyone can shop next!"
+        return (
+            f"**{formatting.name(result.person)}** owes the most right now ({format_cents(result.owes_cents)}), "
+            "so it makes sense for them to pay next. That evens things out."
+        )
+    if isinstance(result, NeedItems):
+        what = f"for {escape_markdown(result.topic)}" if result.topic else "on the list"
+        return f"Sure! What do you need {what}? List them like `tortillas, ground beef, salsa`."
     if isinstance(result, Understood):
         if result.kind == "greeting":
             return f"Hi {result.name}! What do you need? Try `{me} add milk` or `{me} what's on the list?`"
@@ -202,8 +245,84 @@ def reply_text(result: ChatResult, me: str = "@Grocery Bot") -> str:
             return f"Anytime, {result.name}!"
         if result.kind == "help":
             return help_text(me)
-        return "Sorry, I don't understand that one. " + help_text(me)
+        if result.kind in SMALL_TALK:
+            return SMALL_TALK[result.kind](result.name, me)
+        return (
+            "Sorry, I don't understand that one. I can add or remove items, set prices and who shares them, "
+            "show the list, and keep track of who owes whom. Say **help** for examples."
+        )
     raise AssertionError(f"Unhandled chat result: {result}")
+
+
+JOKE_LINES = [
+    "Why did the tomato blush? It saw the salad dressing. 🍅",
+    "What do you call a sad strawberry? A blueberry. 🫐",
+    "Why did the banana go to the doctor? It wasn't peeling well. 🍌",
+    "I told my roommate a joke about the grocery bill. They still owe me the punchline. 💸",
+    "Why don't eggs tell jokes? They'd crack each other up. 🥚",
+]
+JOKES = itertools.cycle(JOKE_LINES)  # a different one each time
+
+SMALL_TALK = {
+    "who": lambda name, me: (
+        f"I'm {me.lstrip('@')}! I keep your shared grocery list, split the costs to the cent and remember "
+        "who owes whom. Just @ me and tell me what you need."
+    ),
+    "how": lambda name, me: "Doing great, thanks for asking! Need anything from the store?",
+    "joke": lambda name, me: next(JOKES),
+    "laugh": lambda name, me: "😄 Anything I can add to the list?",
+    "bye": lambda name, me: f"See you, {name}! 👋",
+    "shopping": lambda name, me: (
+        f"Sounds good, {name}! When you're back, tell me **I paid** and I'll split it. "
+        "If something cost more or less, tell me like `milk was 3.79` first."
+    ),
+    "rude": lambda name, me: "Sorry about that! Tell me what went wrong and I'll try again, or say **help** for examples.",
+}
+
+# An example answer that fits the item: "Folgers, 8.99, just me" for coffee.
+EXAMPLE_KIND = {
+    "milk": "Lactaid 2%", "coffee": "Folgers", "bread": "whole wheat", "eggs": "large brown", "cheese": "cheddar",
+    "yogurt": "Greek", "chips": "Lay's", "cereal": "Cheerios", "rice": "jasmine", "pasta": "penne", "juice": "Tropicana",
+}
+
+
+def example_answer(item: str) -> str:
+    plain = re.sub(r"\s*\([^)]*\)$", "", item).lower()
+    kind = next((example for word, example in EXAMPLE_KIND.items() if word in plain.split()), "store brand")
+    return f"{kind}, 4.99, everyone"
+
+
+NO_STORE_YET = (
+    "I can't check what stores have or charge yet (that's coming in a later version), "
+    "so for now I go by what you tell me."
+)
+
+
+def _question_reply(result: QuestionAnswered) -> str:
+    lines = []
+    if result.updated and result.item:
+        lines.append(f"Got it: {summary_line(result.item)}")
+    name = f"**{escape_markdown(result.item_name)}**" if result.item_name else None
+    on_list_price = result.item.item.price_cents if result.item else None
+    if result.topic == "store":
+        lines.append(NO_STORE_YET)
+    elif result.topic == "price" and name is None:
+        lines.append("Which item do you mean? Ask like `how much is milk?`")
+    elif result.topic == "price" and on_list_price is not None:
+        lines.append(f"{name} is on the list at **{format_cents(on_list_price)}**.")
+    elif result.topic == "price" and result.last_price is not None:
+        again = " Say **same** to use that price again." if result.still_asking else ""
+        lines.append(f"Last time {name} was **{format_cents(result.last_price)}**.{again}")
+    elif result.topic == "price":
+        lines.append(f"I don't know what {name} costs yet: nobody has bought it through me before. {NO_STORE_YET}")
+    else:
+        lines.append("Sorry, I can't answer that one.")
+    if result.still_asking and result.item:
+        if result.item.item.price_cents is None:
+            lines.append(f"How much is {item_name(result.item.item)}? Or say **skip**.")
+        else:
+            lines.append("Anything else, like the brand or who it's for? Or say **skip**.")
+    return "\n".join(lines)
 
 
 def _added(result: ItemsAdded, me: str) -> str:
@@ -215,7 +334,8 @@ def _added(result: ItemsAdded, me: str) -> str:
     lines = [f"Added {summary_line(summary)}"]
     questions = []
     if result.ask_kind:
-        questions.append(f"Which brand or kind of {item_name(summary.item)} would you like?")
+        plain = re.sub(r"\s*\([^)]*\)$", "", summary.item.name)  # "milk", not "milk (2 gallons)"
+        questions.append(f"Which brand or kind of {escape_markdown(plain)} would you like?")
     if result.ask_price:
         last = f" Last time it was {format_cents(summary.last_price)}: say **same** to reuse it." if summary.last_price else ""
         questions.append(f"How much is it?{last}")
@@ -223,5 +343,5 @@ def _added(result: ItemsAdded, me: str) -> str:
         questions.append("How should we split it? (everyone, just me, me and Sam...)")
     if questions:
         lines += [f"• {question}" for question in questions]
-        lines.append("Reply here in one message, like `Lactaid 2%, 4.99, everyone`, or say **skip**.")
+        lines.append(f"Reply here in one message, like `{example_answer(summary.item.name)}`, or say **skip**.")
     return "\n".join(lines)

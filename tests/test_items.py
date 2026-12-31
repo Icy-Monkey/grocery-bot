@@ -62,3 +62,29 @@ def test_same_name_ignores_capitals_and_the_item_itself():
     milk1, milk2, eggs = item(1, "milk", 1), item(2, "Milk", 1), item(3, "eggs", 1)
     assert same_name([milk1, milk2, eggs], milk2) == [milk1]
     assert same_name([milk1, milk2, eggs], eggs) == []
+
+
+def test_a_name_finds_the_item_without_its_amount():
+    items = [item(1, "spinach (1 bag)", 10), item(2, "eggs (dozen)", 10)]
+    assert find_item(items, "spinach", 10, {}).id == 1
+
+
+def test_a_name_finds_a_longer_name_with_the_brand():
+    items = [item(1, "Lactaid 2% milk", 10), item(2, "bread", 10)]
+    assert find_item(items, "milk", 10, {}).id == 1
+
+
+def test_an_exact_name_wins_over_a_longer_one():
+    items = [item(1, "almond milk", 10), item(2, "milk", 10)]
+    assert find_item(items, "milk", 10, {}).id == 2
+
+
+def test_two_longer_names_still_ask_for_the_number():
+    items = [item(1, "almond milk", 10), item(2, "oat milk", 11)]
+    with pytest.raises(GroceryError, match="2 items called milk"):
+        find_item(items, "milk", 12, {10: "Sam", 11: "Alex"})
+
+
+def test_part_of_a_word_does_not_count():
+    with pytest.raises(GroceryError):
+        find_item([item(1, "buttermilk", 10)], "milk", 10, {})

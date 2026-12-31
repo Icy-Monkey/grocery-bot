@@ -80,3 +80,17 @@ def totals_for(balances: Iterable[Balance], person_id: int) -> PersonTotals:
 def outstanding_cents(debts: Iterable[Debt]) -> int:
     """How much of these debts hasn't been paid back yet."""
     return sum(debt.amount_cents for debt in debts if not debt.settled)
+
+
+def next_to_pay(balances: Iterable[Balance]) -> tuple[int, int] | None:
+    """Who should pay for the next trip: whoever owes the most overall (their id and how much).
+    Paying evens things out. None if nobody owes anything."""
+    net: dict[int, int] = {}
+    for balance in balances:
+        net[balance.debtor_id] = net.get(balance.debtor_id, 0) + balance.amount_cents
+        net[balance.creditor_id] = net.get(balance.creditor_id, 0) - balance.amount_cents
+    owing = [(cents, person_id) for person_id, cents in net.items() if cents > 0]
+    if not owing:
+        return None
+    cents, person_id = max(owing, key=lambda pair: (pair[0], -pair[1]))  # ties: whoever joined first
+    return person_id, cents

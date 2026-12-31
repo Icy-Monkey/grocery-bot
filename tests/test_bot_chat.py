@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 import pytest
 
+from bot.chat import JOKE_LINES
+
 from tests.conftest import JACKSON, SAM, SERVER_ID, FakeUser, make_bot
 
 BOT_ID = 999
@@ -74,7 +76,7 @@ def test_unclear_message_asks_are_you_asking_me_to(room):
 
 def test_nonsense_says_i_dont_understand_with_examples(room):
     reply = room.say(f"<@{BOT_ID}> what's the weather like")
-    assert reply.startswith("Sorry, I don't understand") and "@Grocery Bot add milk" in reply
+    assert reply.startswith("Sorry, I don't understand") and "**help**" in reply and len(reply) < 250
 
 
 def test_paying_asks_first(room):
@@ -151,3 +153,25 @@ def test_the_ai_being_down_just_means_word_patterns(room):
 def test_unexpected_errors_get_a_friendly_reply(room, monkeypatch):
     monkeypatch.setattr(room.bot.chat, "handle", MagicMock(side_effect=RuntimeError("boom")))
     assert room.say(f"<@{BOT_ID}> add milk").startswith("Sorry, something went wrong")
+
+
+
+def test_small_talk(room):
+    assert "I'm Grocery Bot" in room.say(f"<@{BOT_ID}> who are you")
+    first, second = room.say(f"<@{BOT_ID}> tell me a joke"), room.say(f"<@{BOT_ID}> another joke pls")
+    assert first in JOKE_LINES and second in JOKE_LINES and first != second
+    assert "add to the list" in room.say(f"<@{BOT_ID}> lol")
+
+
+def test_the_example_fits_the_item(room):
+    assert "`Folgers, 4.99, everyone`" in room.say(f"<@{BOT_ID}> add coffee")
+    room.say("skip")
+    assert "`store brand, 4.99, everyone`" in room.say(f"<@{BOT_ID}> add paper towels")
+
+
+def test_whose_turn(room):
+    assert "Everyone's square" in room.say(f"<@{BOT_ID}> who's paying this time?")
+    room.say(f"<@{BOT_ID}> add pizza for 20 split evenly")
+    room.say(f"<@{BOT_ID}> I paid", user=SAM)
+    room.say("yes", user=SAM)
+    assert room.say(f"<@{BOT_ID}> whose turn is it?").startswith("**Jackson** owes the most right now ($10.00)")

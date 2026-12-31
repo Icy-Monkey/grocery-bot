@@ -295,6 +295,10 @@ class GroceryService:
         self._storage.rename_item(item.id, clean_item_name(new_name))
         return self._storage.get_item(item.id)
 
+    def find_open_item(self, group_id: int, actor: Person, query: str) -> Item:
+        """An item on the list by name or number, like the slash commands find it."""
+        return self._find_open_item(group_id, actor, query)
+
     def open_item(self, group_id: int, item_id: int) -> Item:
         """An item that's still on the list, by id (it may have been removed or paid for)."""
         return self._open_item_by_id(group_id, item_id)
