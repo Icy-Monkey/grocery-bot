@@ -6,6 +6,7 @@ import discord
 
 from bot.client import GroceryBot
 from config import load_settings
+from services.cart import CartService
 from services.grocery import GroceryService
 from services.store import StoreService
 from storage.backup import backup_database
@@ -31,7 +32,9 @@ def main() -> None:
         stores = StoreService(storage, catalog)
         # With a store connected, only things the group's store sells can go on the list.
         grocery = GroceryService(storage, item_check=stores.require_sold)
-        GroceryBot(settings, grocery, stores).run(settings.discord_token, log_handler=None)
+        # The same Kroger client fills a shopper's own cart (/kroger link, then /cart).
+        carts = CartService(storage, stores, catalog, settings.kroger_redirect_uri)
+        GroceryBot(settings, grocery, stores, carts).run(settings.discord_token, log_handler=None)
     finally:
         storage.close()
 

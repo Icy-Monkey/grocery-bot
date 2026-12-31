@@ -21,6 +21,8 @@ class Settings:
     chat_ai_url: str = "http://localhost:11434"
     kroger_client_id: str = ""  # free app key from developer.kroger.com; "" = no store features
     kroger_client_secret: str = ""
+    # Where Kroger sends a shopper after they log in (for /cart). Must match the app at developer.kroger.com.
+    kroger_redirect_uri: str = "http://localhost:8000/callback"
 
 
 def parse_env_file(path: Path) -> dict[str, str]:
@@ -69,6 +71,7 @@ def load_settings(env_path: Path = Path(".env")) -> Settings:
         chat_ai_url=values.get("CHAT_AI_URL", "http://localhost:11434").strip(),
         kroger_client_id=values.get("KROGER_CLIENT_ID", "").strip(),
         kroger_client_secret=values.get("KROGER_CLIENT_SECRET", "").strip(),
+        kroger_redirect_uri=values.get("KROGER_REDIRECT_URI", "").strip() or "http://localhost:8000/callback",
     )
 
 

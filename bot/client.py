@@ -16,6 +16,7 @@ from bot.parsing import parse_person, parse_split
 from bot.reminder_loop import CHECK_EVERY_MINUTES, post_due_reminders
 from config import Settings
 from core.errors import GroceryError
+from services.cart import CartService
 from services.chat import ChatService
 from services.grocery import GroceryService
 from services.store import StoreService
@@ -48,7 +49,13 @@ class GroceryCommandTree(app_commands.CommandTree):
 class GroceryBot(discord.Client):
     """A Discord client that holds the bot's slash commands."""
 
-    def __init__(self, settings: Settings, service: GroceryService, stores: StoreService | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        service: GroceryService,
+        stores: StoreService | None = None,
+        carts: CartService | None = None,
+    ) -> None:
         super().__init__(
             # Slash commands need no special permissions (intents), so the defaults are enough.
             intents=discord.Intents.default(),
@@ -61,7 +68,7 @@ class GroceryBot(discord.Client):
         self.chat = ChatService(service, parse_split, parse_person=parse_person)
         # A free AI model on this computer that helps read @mentions; None = word patterns only.
         self.reader = OllamaReader(settings.chat_ai_model, settings.chat_ai_url) if settings.chat_ai_model else None
-        register_commands(self.tree, service, settings, stores)
+        register_commands(self.tree, service, settings, stores, carts)
 
     async def on_message(self, message: discord.Message) -> None:
         """Runs for every message the bot can see; it answers the ones that @mention it."""

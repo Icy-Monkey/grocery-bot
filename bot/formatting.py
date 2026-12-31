@@ -24,6 +24,7 @@ from services.grocery import (
     ShoppingList,
     TripReport,
 )
+from services.cart import LINK_MINUTES, CartResult
 from services.store import Estimate, FindResult
 
 MAX_MESSAGE_LENGTH = 2000  # Discord's limit for one message
@@ -510,4 +511,61 @@ def compared(results: Sequence[FindResult]) -> str:
             lines.append(f"**{ranked[0][1]}** is cheaper per amount.")
     elif len(priced) == len(results):
         lines.append("They're sold in different ways (by weight vs. by volume), so I can't compare them directly.")
+    return "\n".join(lines)
+
+
+# --- A shopper's Kroger cart ---
+
+MAX_CART_LINES = 15  # lines shown in /cart's reply; the rest are counted
+
+
+def kroger_link(url: str) -> str:
+    return (
+        "🔗 **Link your Kroger account** (only you can see this message)\n"
+        f"1. [Log in to Kroger]({url}) and allow Grocery Bot. It can only add to your cart: "
+        "it can't order, pay, or see your card.\n"
+        "2. Your browser then opens a page that won't load (`localhost:8000`). That's expected! "
+        "Copy the whole address from the address bar.\n"
+        "3. Run `/kroger finish` and paste it in.\n"
+        f"The link works once, for {LINK_MINUTES} minutes."
+    )
+
+
+def kroger_linked() -> str:
+    return "✅ Your Kroger account is linked. Run `/cart` to put the list in your Kroger cart."
+
+
+def kroger_unlinked(was_linked: bool) -> str:
+    if not was_linked:
+        return "Your Kroger account wasn't linked, so there was nothing to remove."
+    return "Done: I forgot your Kroger login. (You can also remove Grocery Bot in your Kroger account settings.)"
+
+
+def cart_filled(result: CartResult) -> str:
+    """What /cart put in the shopper's Kroger cart, what it couldn't, and what to do next."""
+    where = escape_markdown(result.store.short_name)
+    count = len(result.lines)
+    lines = []
+    if count:
+        lines.append(f"🛒 Put {count} item{'s' if count != 1 else ''} in your Kroger cart for {where} "
+                     f"(about **{format_cents(result.total_cents)}**):")
+        for line in result.lines[:MAX_CART_LINES]:
+            amount = f"{line.quantity} × " if line.quantity > 1 else ""
+            price = f": {format_cents(line.price_cents)}" if line.price_cents is not None else ""
+            lines.append(f"• {item_name(line.item)} → {amount}{escape_markdown(line.product.description)}{price}")
+        if count > MAX_CART_LINES:
+            lines.append(f"…and {count - MAX_CART_LINES} more.")
+    else:
+        lines.append(f"🛒 I couldn't find anything on the list at {where}, so your cart is unchanged.")
+    if result.not_found:
+        missing = ", ".join(f"**{item_name(item)}**" for item in result.not_found)
+        lines.append(f"Not found at {where} (add these yourself in the app, or rename them): {missing}")
+    if result.skipped:
+        lines.append(f"The list is long, so I left out the last {len(result.skipped)}. Run `/cart` again after this trip.")
+    if result.priced:
+        lines.append(f"💲 Gave {len(result.priced)} item{'s' if len(result.priced) != 1 else ''} the store price. "
+                     "If anything rings up differently, fix it with `/price` before `/paid`.")
+    if count:
+        lines.append("Next: check the cart and pay in the Kroger app (the bot never pays), then run `/paid` "
+                     "so everyone knows what they owe you.")
     return "\n".join(lines)
