@@ -25,6 +25,8 @@ APIs, testing, and coding with AI. My goal is to learn, not just get working cod
 - `storage/`: saving and loading with SQLite, plus migrations. No Discord.
 - `services/`: one method per use case (join, add, pay, settle). Calls `core/`
   and `storage/`. No Discord, no SQL. See docs/decisions/0006.
+- `ai/`: asking an outside AI model (local Ollama) what a message means. No Discord,
+  no database. Its answers are checked in `core/chat.py` before they're trusted. See 0012.
 - `bot/`: Discord commands and replies only. Calls `services/`. No SQL, no money
   math, no business rules.
 - User-fixable problems raise `core.errors.GroceryError` with a friendly message.

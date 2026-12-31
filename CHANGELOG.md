@@ -12,6 +12,10 @@ All notable changes to this project, newest first.
   shares it and each person's share (decision 0011).
 - Unclear messages get "Are you asking me to ...?"; `I paid` asks for a yes
   before recording debts; a price for something not on the list offers to add it.
+- Optional free AI: with [Ollama](https://ollama.com) and `qwen2.5:3b` running on
+  the same computer, the bot also understands looser messages ("we're out of
+  eggs", "sam and i will pay"). Its answers are checked against the message
+  before use. Settings `CHAT_AI_MODEL` and `CHAT_AI_URL` (decision 0012).
 
 ## [Unreleased: v1.3] (branch `next/v1.3`)
 
