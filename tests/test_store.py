@@ -274,6 +274,6 @@ def test_an_ingredient_is_not_the_product(description, item):
 
 def test_diet_only_when_asked():
     products = [StoreProduct("diet", "", "Diet Coke Soda Bottle", "", "2 liter", 179, None, None, None),
-                StoreProduct("coke", "", "Coca-Cola Classic Soda Bottle", "", "2 liter", 299, None, None, None)]
+                StoreProduct("coke", "", "Coca-Cola Original Taste Coke Soda Bottle", "", "2 liter", 299, None, None, None)]
     assert best_matches(products, "coke")[0].product_id == "coke"
     assert best_matches(products, "diet coke")[0].product_id == "diet"
