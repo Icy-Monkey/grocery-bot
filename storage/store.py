@@ -12,6 +12,7 @@ from pathlib import Path
 
 from core.models import Debt, Item, Payment, Person, SplitType, Trip
 from core.reminders import Reminder, ReminderSchedule
+from core.store import StoreLocation
 from storage.database import connect, migrate
 
 @dataclass(frozen=True)
@@ -381,6 +382,20 @@ class Storage:
             cursor = self._connection.execute("DELETE FROM reminders WHERE group_id = ?", (group_id,))
         return cursor.rowcount > 0
 
+    def set_store(self, group_id: int, store: StoreLocation) -> None:
+        """Remember (or change) the store a group shops at."""
+        with self._connection:
+            self._connection.execute(
+                "INSERT INTO group_stores (group_id, location_id, chain, name, address) VALUES (?, ?, ?, ?, ?)"
+                " ON CONFLICT (group_id) DO UPDATE SET location_id = excluded.location_id,"
+                " chain = excluded.chain, name = excluded.name, address = excluded.address",
+                (group_id, store.location_id, store.chain, store.name, store.address),
+            )
+
+    def get_store(self, group_id: int) -> StoreLocation | None:
+        row = self._connection.execute("SELECT * FROM group_stores WHERE group_id = ?", (group_id,)).fetchone()
+        return _to_store(row) if row else None
+
     def get_reminder(self, group_id: int) -> Reminder | None:
         row = self._connection.execute(
             "SELECT * FROM reminders WHERE group_id = ?", (group_id,)
@@ -433,6 +448,10 @@ class Storage:
         for split in split_rows:
             splits[split["item_id"]].append(split["person_id"])
         return [_to_item(row, splits[row["id"]]) for row in rows]
+
+
+def _to_store(row: sqlite3.Row) -> StoreLocation:
+    return StoreLocation(row["location_id"], row["chain"], row["name"], row["address"])
 
 
 def _to_reminder(row: sqlite3.Row) -> Reminder:

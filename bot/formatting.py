@@ -11,6 +11,7 @@ from core.items import same_name
 from core.models import Item, Person, SplitType
 from core.money import format_cents
 from core.reminders import DAYS, Reminder
+from core.store import StoreLocation, StoreProduct, unit_price
 from services.grocery import (
     BalanceReport,
     DueReminder,
@@ -23,6 +24,7 @@ from services.grocery import (
     ShoppingList,
     TripReport,
 )
+from services.store import Estimate, FindResult
 
 MAX_MESSAGE_LENGTH = 2000  # Discord's limit for one message
 
@@ -137,7 +139,7 @@ def _already_listed(new_items: Sequence[Item], shopping: ShoppingList) -> str:
     )
 
 
-def shopping_list(shopping: ShoppingList) -> str:
+def shopping_list(shopping: ShoppingList, estimate: Estimate | None = None) -> str:
     if not shopping.items:
         return "The list is empty. Add something with `/add milk`."
     count = len(shopping.items)
@@ -148,7 +150,21 @@ def shopping_list(shopping: ShoppingList) -> str:
     if missing:
         footer += f" · {missing} item{'s' if missing != 1 else ''} still need{'s' if missing == 1 else ''} a price (`/price`)"
     lines.append(footer)
+    if estimate is not None and estimate.found:
+        lines.append(estimate_line(estimate))
     return "\n".join(lines)
+
+
+def estimate_line(estimate: Estimate) -> str:
+    """'💡 About $14.27 more at QFC - University Village for 4 unpriced items (store prices, best matches).'"""
+    count = len(estimate.found)
+    text = (f"💡 About **{format_cents(estimate.cents)}** more at {escape_markdown(estimate.store.short_name)} "
+            f"for {count} unpriced item{'s' if count != 1 else ''} (store prices, best matches; `/find` to check)")
+    if estimate.not_found:
+        missing = ", ".join(escape_markdown(name) for name in estimate.not_found[:5])
+        more = f" and {len(estimate.not_found) - 5} more" if len(estimate.not_found) > 5 else ""
+        text += f". Not found: {missing}{more}"
+    return text + "."
 
 
 def _person(report_people: Mapping[int, Person], person_id: int) -> str:
@@ -372,3 +388,126 @@ def weekly_reminder(due: DueReminder) -> str:
     if due.balances.balances:
         parts.append(balances(due.balances))
     return "\n\n".join(parts)
+
+
+# --- The group's store (/store, /find) ---
+
+
+def store_line(store: StoreLocation) -> str:
+    return f"**{escape_markdown(store.short_name)}** ({escape_markdown(store.address)})"
+
+
+def store_chosen(store: StoreLocation, nearby: Sequence[StoreLocation], zip_code: str) -> str:
+    lines = [f"🏪 Your store is now {store_line(store)}. Try `/find eggs`."]
+    others = [(number, other) for number, other in enumerate(nearby, start=1) if other != store]
+    if others:
+        lines.append("\nOther stores nearby:")
+        lines += [f"{number}. {store_line(other)}" for number, other in others]
+        lines.append(f"Switch with `/store zip:{zip_code} number:2` (or another number).")
+    return "\n".join(lines)
+
+
+def store_status(store: StoreLocation | None) -> str:
+    if store is None:
+        return "No store picked yet. Pick one with `/store zip:98105 chain:QFC` (your zip code, and Fred Meyer or QFC)."
+    return f"🏪 Your store is {store_line(store)}. Change it with `/store zip:<your zip>`."
+
+
+def unit_price_text(product: StoreProduct) -> str | None:
+    """Like a shelf tag: '7.8¢/fl oz', '$5.49/lb', '$0.67 each'. None if the size is unclear."""
+    unit = unit_price(product)
+    if unit is None:
+        return None
+    cents, kind = unit
+    if kind == "volume":
+        return f"{float(cents):.1f}¢/fl oz"
+    per = cents * 16 if kind == "weight" else cents  # per lb, or per item
+    text = format_cents(round(per))
+    return f"{text}/lb" if kind == "weight" else f"{text} each"
+
+
+def product_line(product: StoreProduct, show_unit_price: bool = False) -> str:
+    """'**QFC 1% Lowfat Milk Half Gallon** (1/2 gal): $2.89 · Aisle 100'"""
+    text = f"**{escape_markdown(product.description)}**"
+    if product.size:
+        text += f" ({escape_markdown(product.size)})"
+    best = product.best_price_cents
+    if best is None:
+        price = "price not listed"
+    elif best != product.price_cents and product.price_cents is not None:
+        price = f"**{format_cents(best)}** on sale (usually {format_cents(product.price_cents)})"
+    else:
+        price = f"**{format_cents(best)}**"
+    details = [price]
+    per_unit = unit_price_text(product) if show_unit_price else None
+    if per_unit:
+        details.append(per_unit)
+    if product.aisle:
+        details.append(escape_markdown(product.aisle))
+    if product.out_of_stock:
+        details.append("⚠️ out of stock")
+    elif (product.stock or "").upper() == "LOW":
+        details.append("only a few left")
+    return f"{text}: " + " · ".join(details)
+
+
+def found(result: FindResult) -> str:
+    where = escape_markdown(result.store.short_name)
+    query = escape_markdown(result.query)
+    if not result.products:
+        return f"I couldn't find **{query}** at {where}. Try other words, like a brand or a simpler name."
+    heading = "cheapest first, by price per amount" if result.cheapest else None
+    if result.on_sale and result.products:
+        sales = sum(1 for product in result.products if product.best_price_cents != product.price_cents)
+        heading = "on sale now" if sales else "nothing on sale right now"
+    lines = [f"🔎 **{query}** at {where}" + (f" ({heading}):" if heading else ":")]
+    lines += [f"{number}. {product_line(product, show_unit_price=result.cheapest)}"
+              for number, product in enumerate(result.products, start=1)]
+    return "\n".join(lines)
+
+
+def price_hints(results: Sequence[FindResult]) -> str:
+    """A nudge for items without a price: what the group's store charges for the best match."""
+    hits = [result for result in results if result.products]
+    if not hits:
+        return ""
+    where = escape_markdown(hits[0].store.short_name)
+    at = f"Cheapest at {where}" if hits[0].cheapest else f"At {where}"
+
+    def line(hit: FindResult) -> str:
+        return product_line(hit.products[0], show_unit_price=hit.cheapest)
+
+    if len(hits) == 1:
+        return f"💡 {at}: {line(hits[0])}"
+    lines = [f"💡 {at}:"]
+    lines += [f"• {escape_markdown(hit.query)}: {line(hit)}" for hit in hits]
+    return "\n".join(lines)
+
+
+def compared(results: Sequence[FindResult]) -> str:
+    """'almond milk or oat milk': the cheapest of each, by price per amount, and which wins."""
+    where = escape_markdown(results[0].store.short_name)
+    lines = [f"⚖️ At {where}, cheapest of each by price per amount:"]
+    priced = []
+    for result in results:
+        name = escape_markdown(result.query)
+        if not result.products:
+            lines.append(f"• {name}: not found")
+            continue
+        best = result.products[0]
+        lines.append(f"• {name}: {product_line(best, show_unit_price=True)}")
+        unit = unit_price(best)
+        if unit:
+            priced.append((unit, name))
+    kinds = {unit[1] for unit, _ in priced}
+    if len(priced) == len(results) and len(kinds) == 1:
+        ranked = sorted(priced, key=lambda pair: pair[0][0])  # two, three... any number
+        if ranked[0][0][0] == ranked[-1][0][0]:
+            lines.append("They cost the same per amount.")
+        elif len(ranked) > 2:
+            lines.append(f"**{ranked[0][1]}** is the cheapest per amount.")
+        else:
+            lines.append(f"**{ranked[0][1]}** is cheaper per amount.")
+    elif len(priced) == len(results):
+        lines.append("They're sold in different ways (by weight vs. by volume), so I can't compare them directly.")
+    return "\n".join(lines)

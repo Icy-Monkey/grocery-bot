@@ -1,5 +1,7 @@
 """The shopping list: /add, /remove, /price, /list, /exclude, /split, /repeat."""
 
+import asyncio
+
 import discord
 from discord import app_commands
 
@@ -15,12 +17,24 @@ from bot.commands.common import (
 from bot.parsing import parse_item_names, parse_person, parse_split
 from core.money import format_cents, parse_cents
 from services.grocery import GroceryService
+from services.store import Estimate, StoreService
 
 SPLIT_HELP = "Who shares it: everyone (default), me, or names / @mentions"
 ITEM_HELP = "The item's name or number (pick from the suggestions)"
 
 
-def register(tree: app_commands.CommandTree, service: GroceryService) -> None:
+async def list_estimate(stores: StoreService | None, group: int, shopping) -> Estimate | None:
+    """What the unpriced items would cost at the group's store, or None if there's no store or nothing to price.
+    The database read stays here; only the store searches run on a helper thread."""
+    if stores is None or not stores.connected or not shopping.unpriced:
+        return None
+    shop = stores.store_for(group)
+    if shop is None:
+        return None
+    return await asyncio.to_thread(stores.estimate, shop, [item.name for item in shopping.unpriced])
+
+
+def register(tree: app_commands.CommandTree, service: GroceryService, stores: StoreService | None = None) -> None:
     suggest_items = item_autocomplete(service)
     suggest_people = person_autocomplete(service)
 
@@ -69,7 +83,12 @@ def register(tree: app_commands.CommandTree, service: GroceryService) -> None:
     @tree.command(name="list", description="Show the grocery list")
     @app_commands.guild_only()
     async def list_items(interaction: discord.Interaction) -> None:
-        await send(interaction, formatting.shopping_list(service.shopping_list(group_id(service, interaction))))
+        group = group_id(service, interaction)
+        shopping = service.shopping_list(group)
+        if shopping.unpriced and stores is not None and stores.connected and stores.store_for(group):
+            await interaction.response.defer()  # asking the store can take a moment
+        estimate = await list_estimate(stores, group, shopping)
+        await send(interaction, formatting.shopping_list(shopping, estimate))
 
     @tree.command(name="exclude", description="Leave someone out of an item's split")
     @app_commands.guild_only()

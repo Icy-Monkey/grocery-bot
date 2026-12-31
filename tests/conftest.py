@@ -56,6 +56,7 @@ class FakeChat:
         interaction.user.display_name = user.display_name
         interaction.response.is_done = MagicMock(return_value=False)
         interaction.response.send_message = AsyncMock()
+        interaction.response.defer = AsyncMock()  # the "thinking..." placeholder
         interaction.followup.send = AsyncMock()
         return interaction
 

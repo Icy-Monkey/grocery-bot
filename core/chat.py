@@ -299,6 +299,17 @@ _PRICE = re.compile(
     r"(?:is|was|costs?|cost|came\s+to|comes\s+to|=|were|are|for|at|@)\s+(?P<price2>.+)$",
     I,
 )
+_STORE_PRICE = re.compile(
+    r"^(?:(?:ok\s+|okay\s+|yeah\s+|yes\s+)?(?:use|go\s+with|take|put|make\s+it)\s+)?(?:the\s+)?"
+    r"(?:(?:store|kroger|qfc|fred\s+meyer)(?:'?s)?\s+price|that\s+price|their\s+price|the\s+price\s+(?:you|u)\s+"
+    r"(?:said|found|showed|got)|what\s+(?:the\s+store|they|you)\s+(?:says?|charges?|said|found))$",
+    I,
+)
+def wants_store_price(text: str) -> bool:
+    """'store price', 'use that price': take the price the bot just showed from the group's store."""
+    return bool(_STORE_PRICE.match(clean_message(text)))
+
+
 _SAME_PRICE = re.compile(
     r"^(?:the\s+)?(?:same(?:\s+(?:as|price\s+as)\s+(?:last\s+time|before|usual))?|same\s+price|last\s+(?:time'?s\s+)?price|"
     r"what\s+it\s+(?:was|cost)\s+(?:last\s+time|before)|the\s+usual(?:\s+price)?|usual\s+price)$",
@@ -306,7 +317,10 @@ _SAME_PRICE = re.compile(
 )
 _PRICE_TEXT = re.compile(rf"^\$?\s?(?:{_NUMBER})(?:\s*(?:dollars?|bucks|usd))?$", I)
 
-QUESTION_WORDS = re.compile(r"^(?:who|what|when|where|why|how|which|is|are|do|does|did|can|should|will|would|could)\b", I)
+QUESTION_WORDS = re.compile(
+    r"^(?:who|what|whats|when|where|wheres|why|how|hows|which|is|are|do|does|did|can|should|will|would|could)\b"
+    r"|^any\s+(?:deals|sales|coupons|specials|discounts)\b", I
+)
 _VERBS = {
     "add": "add", "put": "add", "remove": "remove", "delete": "remove", "show": "list", "list": "list",
     "balance": "balance", "balances": "balance", "owe": "balance",
@@ -365,6 +379,10 @@ def understand(text: str) -> Intent | NotUnderstood:
     return NotUnderstood(_guess(message))
 
 
+_STORE_NAMES = (
+    r"kroger|qfc|fred\s+meyers?|ralphs|king\s+soopers|fry'?s|smith'?s|harris\s+teeter|walmart|target|costco|aldi|"
+    r"trader\s+joe'?s|whole\s+foods|publix|safeway|heb|h-e-b|meijer|wegmans"
+)
 _SMALL_TALK = {
     "who": re.compile(r"^(?:who|what)\s+(?:are|r)\s+(?:you|u)\b|^what'?s\s+your\s+name|^are\s+(?:you|u)\s+(?:a\s+)?"
                       r"(?:bot|human|real|robot|ai|person)\b", I),
@@ -372,8 +390,8 @@ _SMALL_TALK = {
     "joke": re.compile(r"\bjokes?\b|make\s+me\s+laugh|say\s+something\s+funny", I),
     "laugh": re.compile(r"^(?:lol|lmao|lmfao|haha+|hehe+|rofl|xd|😂|🤣)(?:\s*(?:lol|lmao|haha+|😂|🤣))*$", I),
     "bye": re.compile(r"^(?:good\s*night|gn|night|bye|goodbye|see\s+ya|cya|later|ttyl)$", I),
-    "shopping": re.compile(r"\b(?:heading|going|off|on\s+my\s+way)\s+to\s+(?:the\s+)?(?:store|kroger|walmart|target|costco|"
-                           r"aldi|grocery|groceries)\b|\bi'?ll\s+(?:get|grab|buy|pick\s+up)\s+(?:everything|it\s+all|"
+    "shopping": re.compile(rf"\b(?:heading|going|off|on\s+my\s+way)\s+to\s+(?:the\s+)?(?:store|{_STORE_NAMES}|"
+                           r"grocery|groceries)\b|\bi'?ll\s+(?:get|grab|buy|pick\s+up)\s+(?:everything|it\s+all|"
                            r"the\s+(?:stuff|groceries|list))\b|\bi'?m\s+(?:going\s+)?(?:grocery\s+)?shopping\b", I),
     "rude": re.compile(r"^(?:bad\s+bot|(?:you'?re|ur|you\s+are)\s+(?:dumb|stupid|useless|broken|bad))$", I),
 }
@@ -440,7 +458,7 @@ def _correction(message: str) -> Intent | None:
 _STORE_TOPIC = re.compile(
     r"\b(?:they|you|u|it)\s+(?:have|has|got)\b|\b(?:brands?|sell|sells|carry|carries|stock|stocked|cheaper|cheapest|"
     r"expensive|aisle|where|stores?|size|sizes|big|bigger|biggest|small|smaller|box|boxes|"
-    r"kroger|walmart|target|costco|aldi|trader\s+joe'?s|whole\s+foods|publix|safeway|heb|h-e-b|meijer|wegmans|"
+    rf"{_STORE_NAMES}|"
     r"delivery|deliver|on\s+sale|sale|coupons?|deals?|options?|available)\b",
     I,
 )
@@ -456,20 +474,58 @@ def question_topic(question: str) -> str | None:
     return None
 
 
+_AT_A_STORE = r"(?:\s+(?:at|in|from)\s+(?:the\s+)?(?:store|" + _STORE_NAMES + r"|.+?\s+(?:store|aisle)))?"
+_WHATS = r"(?:what'?s|whats|what\s+is|what\s+are)"
+
+
 def _question_item(question: str) -> str | None:
-    """The item a question is about: 'how much is milk usually' -> 'milk'; 'how much is it' -> None."""
+    """The item a question is about: 'how much is milk usually' -> 'milk'; 'how much is it' -> None.
+    Keeps 'cheapest' and 'on sale' ('whats the cheapest peanut butter' -> 'cheapest peanut butter'),
+    and 'X or Y' for comparing ('what's cheaper, almond milk or oat milk' -> 'almond milk or oat milk')."""
+    question = question.strip().rstrip("?!. ")
     match = re.search(
         r"^how\s+much\s+(?:is|are|was|were|does|do|did|would|will)\s+(?P<a>.+?)"
         r"(?:\s+(?:usually|normally|typically|cost|costs|go\s+for|run|be|last\s+time|at\s+.+))*$"
-        r"|^(?:do|does|can|could|will|would|is|are)\s+(?:they|you|u|it|kroger|walmart|target|costco|aldi|the\s+store|"
+        rf"|^(?:do|does|can|could|will|would|is|are)\s+(?:they|you|u|it|{_STORE_NAMES}|the\s+store|"
         r"there)\s+(?:have|sell|carry|stock|got|any)\s+(?:any\s+)?(?P<b>.+?)(?:\s+(?:at|in)\s+.+)?$"
-        r"|^what(?:'s|\s+is|\s+are)\s+(?:the\s+)?(?:price|prices|cost)\s+(?:of|for|on)\s+(?P<c>.+)$",
+        rf"|^{_WHATS}\s+(?:the\s+)?(?:price|prices|cost)\s+(?:of|for|on)\s+(?P<c>.+?){_AT_A_STORE}$"
+        # where are the eggs / where's the pasta / which aisle is the pasta in
+        rf"|^(?:where|wheres)(?:'s|\s+is|\s+are|\s+do\s+(?:they|i|we)\s+(?:keep|find|get))?\s+(?:the\s+)?(?P<d>.+?){_AT_A_STORE}$"
+        rf"|^(?:which|what)\s+aisle\s+(?:is|are|has|for)\s+(?:the\s+)?(?P<e>.+?)(?:\s+in)?{_AT_A_STORE}$"
+        # is the coffee on sale / are bananas in stock
+        rf"|^(?:is|are)\s+(?:the\s+)?(?P<f>.+?)\s+(?P<f2>on\s+sale|in\s+stock|available|cheap|expensive){_AT_A_STORE}$"
+        # any deals on chicken
+        rf"|^any\s+(?:deals|sales|coupons|specials|discounts)\s+(?:on|for)\s+(?P<g>.+?){_AT_A_STORE}$"
+        # whats the cheapest peanut butter / which oat milk is cheapest
+        rf"|^(?:{_WHATS}|which\s+is|which\s+one\s+is)\s+(?:the\s+)?(?P<h>(?:cheapest|least\s+expensive)\s+.+?){_AT_A_STORE}$"
+        r"|^which\s+(?P<i>.+?)\s+is\s+(?:the\s+)?cheapest$"
+        # what's cheaper, almond milk or oat milk
+        rf"|^(?:{_WHATS}|which\s+is|which\s+one\s+is|is\s+it)\s+cheaper,?\s+(?P<j>.+?\s+or\s+.+?){_AT_A_STORE}$"
+        # is 2% or whole milk cheaper / which is cheaper: coke or pepsi
+        rf"|^(?:is|are)\s+(?:the\s+)?(?P<k>.+?\s+or\s+.+?)\s+cheaper{_AT_A_STORE}$"
+        rf"|^which\s+is\s+cheaper:?\s+(?P<l>.+?\s+or\s+.+?){_AT_A_STORE}$",
         question, I,
     )
     if not match:
         return None
-    name = _tidy_name(match.group("a") or match.group("b") or match.group("c"))
-    return None if not name or refers_back(name) else name
+    groups = match.groupdict()
+    if groups["f"] and groups["f2"].lower() == "on sale":
+        name = f"{_tidy_name(groups['f'])} on sale"
+    elif groups["g"]:
+        name = f"{_tidy_name(groups['g'])} on sale"
+    elif groups["i"]:
+        name = f"cheapest {_tidy_name(groups['i'])}"
+    else:
+        found = next(value for key, value in groups.items() if value and key != "f2")
+        name = _tidy_name(found)
+    if not name or refers_back(name) or name.lower() in _NOT_ITEMS:
+        return None
+    return name
+
+
+# "where are you", "where is everyone": people, not groceries.
+_NOT_ITEMS = {"you", "u", "everyone", "everybody", "we", "they", "i", "me", "he", "she", "them", "us", "y'all",
+              "you guys", "the bot", "it", "my stuff", "our stuff", "the list", "list"}
 
 
 def _guess(message: str) -> Intent | None:
@@ -681,13 +737,14 @@ class Details:
     kind: str | None = None  # brand or size words, like "Lactaid 2%"
     price_cents: int | None = None
     same_price: bool = False  # "same as last time"
+    store_price: bool = False  # "use the store price": what the bot just showed from the group's store
     split_text: str | None = None
     skip: bool = False  # "any", "just add it": keep it as it is
     question: str | None = None  # something they asked the bot, like "do they have 1%"
 
     @property
     def empty(self) -> bool:
-        return not (self.kind or self.price_cents or self.same_price or self.split_text)
+        return not (self.kind or self.price_cents or self.same_price or self.store_price or self.split_text)
 
 
 _YES = re.compile(r"^(?:y|yes|yeah|yep|yup|ya|yea|sure|ok|okay|k|correct|right|do\s+it|go\s+ahead|please\s+do|"
@@ -697,7 +754,8 @@ _NO = re.compile(r"^(?:n|no|nope|nah|no\s+thanks|cancel|stop|don'?t|dont|never\s
 _SKIP = re.compile(r"^(?:any|anything|whatever|doesn'?t\s+matter|does\s+not\s+matter|no\s+preference|skip|"
                    r"just\s+add\s+it|add\s+it|leave\s+it|leave\s+it\s+like\s+that|it'?s\s+fine|fine|idc|i\s+don'?t\s+care|"
                    r"dont\s+care|don'?t\s+know|idk|not\s+sure|any\s+is\s+fine|no\s+idea|that'?s\s+it|"
-                   r"(?:whatever'?s\s+|the\s+)?cheapest(?:\s+one)?|up\s+to\s+you|you\s+pick|you\s+choose|surprise\s+me|"
+                   r"(?:whatever'?s\s+|whichever'?s\s+|whatever\s+is\s+|the\s+)?(?:cheapest|cheap)(?:\s+ones?)?"
+                   r"(?:\s+(?:they\s+have|you\s+can\s+find|there\s+is|possible|please|pls))?|up\s+to\s+you|you\s+pick|you\s+choose|surprise\s+me|"
                    r"either|either\s+one|nothing|none|no\s+brand|whatever\s+they\s+have|whatever'?s\s+there)$", I)
 _ANY_BRAND = re.compile(r"\b(?:any|no|whatever|whichever|generic|store)\s+(?:brand|kind|type)(?:\s+is\s+fine)?\b"
                         r"|\b(?:brand|kind)\s+(?:doesn'?t|does\s+not)\s+matter\b", I)
@@ -766,7 +824,7 @@ def read_details(text: str) -> Details:
     kinds: list[str] = []
     questions: list[str] = []
     price_cents = None
-    same_price = skipped = False
+    same_price = store_price = skipped = False
     split_text = None
     for clause, asked in _clauses(text):
         if asked:
@@ -780,6 +838,9 @@ def read_details(text: str) -> Details:
             skipped = True
             continue
         rest = _ANY_BRAND.sub(" ", clause)
+        if _STORE_PRICE.match(rest.strip()):
+            store_price = True
+            continue
         if _SAME_PRICE.match(rest.strip()):
             same_price = True
             continue
@@ -798,6 +859,7 @@ def read_details(text: str) -> Details:
         kind=" ".join(kinds) or None,
         price_cents=price_cents,
         same_price=same_price,
+        store_price=store_price,
         split_text=split_text,
         question="; ".join(questions) or None,
     )

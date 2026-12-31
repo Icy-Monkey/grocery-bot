@@ -11,11 +11,22 @@ MAX_NAME_LENGTH = 50
 _ITEM_NUMBER = re.compile(r"#(\d+)")
 
 
+# Discord mentions (<@123>, <@&123>, <#123>, @everyone) and code marks don't belong in a name.
+_MENTION = re.compile(r"<[@#][!&]?\d+>|@everyone|@here|`")
+
+
+def _has_a_word(name: str) -> bool:
+    """A letter (any language) or an emoji: '7up', 'jalapeño', '🍌'. Not '4.99' or '-1 )'."""
+    return bool(re.search(r"[^\W\d_]", name)) or any(ord(char) >= 0x2190 for char in name)
+
+
 def clean_item_name(raw: str) -> str:
     """Tidy an item name and check it's usable."""
-    name = " ".join(raw.split())  # trim and collapse repeated spaces
+    name = " ".join(_MENTION.sub(" ", raw).split())  # drop mentions, trim, collapse spaces
     if not name:
         raise GroceryError("An item needs a name, like milk.")
+    if not _has_a_word(name):
+        raise GroceryError(f"'{name}' doesn't look like an item. Give it a name, like milk.")
     if len(name) > MAX_NAME_LENGTH:
         raise GroceryError(f"Item names can be at most {MAX_NAME_LENGTH} characters.")
     if _ITEM_NUMBER.fullmatch(name):
