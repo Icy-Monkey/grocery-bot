@@ -25,9 +25,8 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 
-from dataclasses import dataclass
-
-from core.errors import StoreError
+from core.cart import ShopperLogin
+from core.errors import ShopperLoginExpired, StoreError
 from core.store import StoreLocation, StoreProduct, location_from_json, product_from_json
 
 log = logging.getLogger(__name__)
@@ -35,19 +34,7 @@ log = logging.getLogger(__name__)
 CACHE_SECONDS = 10 * 60  # the same search within 10 minutes reuses the answer
 CART_SCOPE = "cart.basic:write"  # add to a shopper's cart (and nothing else: no orders, no payment info)
 
-
-@dataclass(frozen=True)
-class ShopperLogin:
-    """A shopper's Kroger login. The refresh token lasts for months and is saved (in the git-ignored
-    database); the access token lasts about 30 minutes and is only kept in memory."""
-
-    access_token: str
-    refresh_token: str
-    expires_at: float  # on the client's clock
-
-
-class ShopperLoginExpired(StoreError):
-    """The shopper's Kroger login can't be used any more (they need to log in again)."""
+__all__ = ["KrogerClient", "ShopperLogin", "ShopperLoginExpired"]
 
 
 class KrogerClient:

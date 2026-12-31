@@ -34,6 +34,20 @@ def code_from_redirect(pasted: str) -> tuple[str, str]:
 
 
 @dataclass(frozen=True)
+class ShopperLogin:
+    """A shopper's Kroger login. The refresh token lasts for months and is saved (in the git-ignored
+    database); the access token lasts about 30 minutes and is only kept in memory. Both are secrets:
+    never shown or logged."""
+
+    access_token: str
+    refresh_token: str
+    expires_at: float  # on the store client's clock
+
+    def __repr__(self) -> str:  # so a stray print or log line can't leak the tokens
+        return "ShopperLogin(<hidden>)"
+
+
+@dataclass(frozen=True)
 class CartLine:
     """One list item, and the store product that goes in the cart for it."""
 
