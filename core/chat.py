@@ -111,7 +111,7 @@ _COMPOUNDS = (
 )
 
 _FILLER_START = re.compile(
-    r"^(?:hey|hi|hello|yo|ok|okay|so|um+|uh+|oh|please|pls|plz|bot|grocery\s*bot|hey\s+bot)\b[\s,!.:]*"
+    r"^(?:hey|hi|hello|yo|ok|okay|so|um+|uh+|oh|please|pls|plz|@?(?:grocery\s*)?bot|hey\s+@?bot)\b[\s,!.:]*"
     r"|^(?:can|could|would|will)\s+(?:you|u|ya|you\s+please|u\s+pls)\s+(?:please\s+|pls\s+|plz\s+)?"
     r"|^(?:i\s+want\s+(?:you\s+)?to|i\s+need\s+you\s+to|i'?d\s+like\s+(?:you\s+)?to|go\s+ahead\s+and|let'?s|lets)\s+"
     r"|^(?:pls|plz|please)\s+",
@@ -446,9 +446,21 @@ def read_details(text: str) -> Details:
 
     kind = re.sub(r"\b(?:brand|kind|type|please|the|one|price|split|it'?s|its|i\s+want|get|make\s+it)\b", " ", rest, flags=I)
     kind = " ".join(kind.replace(",", " ").split()).strip(" .;:-&") or None
-    if kind and re.fullmatch(r"(?:and|or|with|for)", kind, I):
+    if kind and not _looks_like_a_kind(kind, asked=text.strip().endswith("?")):
         kind = None
     return Details(kind=kind, price_cents=price_cents, same_price=same_price, split_text=split_text)
+
+
+_NOT_A_KIND = re.compile(
+    r"\b(?:i|you|u|we|they|he|she|it|is|are|was|were|do|does|did|what|why|how|who|when|where|which|hmm+|huh|uh+|"
+    r"um+|lol|lmao|idk|wait|ok|okay|yes|no|maybe|and|or|with|for|can|could|should|would)\b",
+    I,
+)
+
+
+def _looks_like_a_kind(kind: str, asked: bool) -> bool:
+    """'Lactaid 2%' or 'organic' is a brand or kind; 'hmm what' or 'is it good?' is not."""
+    return not asked and len(kind.split()) <= 6 and not _NOT_A_KIND.search(kind)
 
 
 def name_with_kind(name: str, kind: str) -> str:

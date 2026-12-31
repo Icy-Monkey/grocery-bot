@@ -1,0 +1,249 @@
+"""Tests for services/chat.py: conversations with the bot (temporary database, no Discord)."""
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from bot.parsing import parse_split
+from core.chat import AddItems
+from core.models import SplitType
+from services.chat import (
+    EXPIRES,
+    BalancesShown,
+    ChatService,
+    ConfirmAddWithPrice,
+    ConfirmGuess,
+    ConfirmPayment,
+    Declined,
+    ItemsAdded,
+    ItemsRemoved,
+    ItemUpdated,
+    Joined,
+    ListShown,
+    NeedAnswer,
+    PaymentRecorded,
+    PriceSet,
+    Problem,
+    SplitChanged,
+    Understood,
+)
+
+SERVER_ID = 111222333444555666
+JACKSON_ACCOUNT = 1001
+SAM_ACCOUNT = 1002
+ALEX_ACCOUNT = 1003
+START = datetime(2026, 12, 30, 18, 0, tzinfo=timezone.utc)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = START
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+@pytest.fixture
+def group(service):
+    group_id = service.group_for_server(SERVER_ID)
+    service.join(group_id, JACKSON_ACCOUNT, "Jackson")
+    service.join(group_id, SAM_ACCOUNT, "Sam")
+    service.join(group_id, ALEX_ACCOUNT, "Alex")
+    return group_id
+
+
+@pytest.fixture
+def chat(service, clock):
+    return ChatService(service, parse_split, clock)
+
+
+def say(chat, group, text, account=JACKSON_ACCOUNT, name="Jackson"):
+    return chat.handle(group, account, name, text)
+
+
+def open_items(service, group):
+    return service.shopping_list(group).items
+
+
+# --- Adding, and the follow-up questions ---
+
+
+def test_add_milk_adds_it_and_asks_about_the_rest(chat, service, group):
+    result = say(chat, group, "@bot can u add milk into the cart")
+
+    assert isinstance(result, ItemsAdded)
+    assert (result.ask_kind, result.ask_price, result.ask_split) == (True, True, True)
+    [milk] = open_items(service, group)
+    assert milk.name == "milk" and milk.price_cents is None and milk.split_type is SplitType.EVERYONE
+
+
+def test_answering_the_questions_updates_the_item(chat, service, group):
+    say(chat, group, "add milk")
+
+    result = say(chat, group, "Lactaid 2%, 4.99, split evenly")
+
+    assert isinstance(result, ItemUpdated) and result.changed
+    [milk] = open_items(service, group)
+    assert (milk.name, milk.price_cents) == ("Lactaid 2% milk", 499)
+    assert sum(result.item.shares.values()) == 499  # $4.99 split three ways, to the cent
+    assert sorted(result.item.shares.values()) == [166, 166, 167]
+
+
+def test_answers_can_come_one_at_a_time_and_in_any_order(chat, service, group):
+    say(chat, group, "add bread")
+    assert isinstance(say(chat, group, "just me"), ItemUpdated)
+    # One answer ends the questions; later prices go through "bread is ..." like normal.
+    assert isinstance(say(chat, group, "bread is 3.25"), PriceSet)
+    [bread] = open_items(service, group)
+    assert (bread.price_cents, bread.split_type) == (325, SplitType.ME)
+
+
+def test_answer_with_names_splits_with_those_people(chat, service, group):
+    say(chat, group, "add pizza")
+    result = say(chat, group, "$20, split with Sam")
+    [pizza] = open_items(service, group)
+    names = sorted(result.item.people[pid].display_name for pid in pizza.split_among)
+    assert names == ["Jackson", "Sam"] and result.item.shares == {pizza.split_among[0]: 1000, pizza.split_among[1]: 1000}
+
+
+def test_skip_keeps_the_item_as_it_is(chat, service, group):
+    say(chat, group, "add eggs")
+    result = say(chat, group, "any is fine")
+    assert isinstance(result, ItemUpdated) and not result.changed
+    assert open_items(service, group)[0].name == "eggs"
+
+
+def test_an_unreadable_answer_asks_again_and_keeps_waiting(chat, service, group):
+    say(chat, group, "add milk")
+    assert say(chat, group, "hmm what") == NeedAnswer("milk")
+    assert isinstance(say(chat, group, "4.99"), ItemUpdated)
+    assert open_items(service, group)[0].price_cents == 499
+
+
+def test_an_unknown_name_in_the_answer_explains_and_keeps_waiting(chat, service, group):
+    say(chat, group, "add milk")
+    problem = say(chat, group, "split with Zed")
+    assert isinstance(problem, Problem) and "Zed" in problem.message
+    assert isinstance(say(chat, group, "split with Sam"), ItemUpdated)
+
+
+def test_a_new_request_instead_of_an_answer_is_just_done(chat, service, group):
+    say(chat, group, "add milk")
+    result = say(chat, group, "add eggs for 3.50 just for me")
+    assert isinstance(result, ItemsAdded) and not result.ask_kind
+    assert [item.name for item in open_items(service, group)] == ["milk", "eggs"]
+
+
+def test_questions_expire(chat, service, group, clock):
+    say(chat, group, "add milk")
+    clock.now += EXPIRES + timedelta(seconds=1)
+    assert isinstance(say(chat, group, "4.99"), (Understood, ConfirmGuess, Problem))
+    assert open_items(service, group)[0].price_cents is None
+
+
+def test_questions_are_per_person(chat, service, group):
+    say(chat, group, "add milk")
+    say(chat, group, "add chips", account=SAM_ACCOUNT, name="Sam")
+    say(chat, group, "4.99")
+    say(chat, group, "2.50", account=SAM_ACCOUNT, name="Sam")
+    prices = {item.name: item.price_cents for item in open_items(service, group)}
+    assert prices == {"milk": 499, "chips": 250}
+
+
+def test_everything_in_one_message_asks_nothing(chat, service, group):
+    result = say(chat, group, "add milk for $4.99 split evenly")
+    assert isinstance(result, ItemsAdded) and not (result.ask_kind or result.ask_price or result.ask_split)
+    assert result.items[0].shares is not None
+
+
+def test_several_items_are_added_without_questions(chat, service, group):
+    result = say(chat, group, "add milk, eggs and bread")
+    assert len(result.items) == 3 and not result.ask_kind
+
+
+def test_last_price_is_offered_and_can_be_reused(chat, service, group):
+    say(chat, group, "add milk for 4.99 split evenly")
+    jackson = service.require_member(group, JACKSON_ACCOUNT)
+    service.record_payment(group, jackson)
+
+    added = say(chat, group, "add milk")
+    assert added.items[0].last_price == 499
+    updated = say(chat, group, "same as last time")
+    assert updated.item.item.price_cents == 499
+
+
+# --- Other requests ---
+
+
+def test_remove_set_price_and_change_split(chat, service, group):
+    say(chat, group, "add milk, eggs")
+    assert isinstance(say(chat, group, "milk is $4.99"), PriceSet)
+    assert isinstance(say(chat, group, "the eggs are just for me"), SplitChanged)
+    removed = say(chat, group, "take the milk off the list")
+    assert isinstance(removed, ItemsRemoved) and removed.items[0].name == "milk"
+    [eggs] = open_items(service, group)
+    assert eggs.split_type is SplitType.ME
+
+
+def test_a_price_for_something_not_on_the_list_offers_to_add_it(chat, service, group):
+    assert say(chat, group, "bananas are 1.29") == ConfirmAddWithPrice("bananas", 129)
+    added = say(chat, group, "yes")
+    assert isinstance(added, ItemsAdded)
+    assert (open_items(service, group)[0].name, open_items(service, group)[0].price_cents) == ("bananas", 129)
+
+
+def test_paying_asks_first_then_records(chat, service, group):
+    say(chat, group, "add milk for 4.99 split evenly")
+    assert say(chat, group, "I paid") == ConfirmPayment(1, 499)
+    assert open_items(service, group)  # nothing recorded yet
+    assert isinstance(say(chat, group, "yes"), PaymentRecorded)
+    assert open_items(service, group) == ()
+
+
+def test_saying_no_to_paying_records_nothing(chat, service, group):
+    say(chat, group, "add milk for 4.99")
+    say(chat, group, "skip")
+    say(chat, group, "i bought everything")
+    assert say(chat, group, "no") == Declined()
+    assert len(open_items(service, group)) == 1
+
+
+def test_paying_needs_prices_first(chat, service, group):
+    say(chat, group, "add milk, eggs")
+    problem = say(chat, group, "I paid")
+    assert isinstance(problem, Problem) and "milk, eggs" in problem.message
+
+
+def test_unclear_messages_ask_and_yes_does_it(chat, service, group):
+    assert say(chat, group, "paper towels") == ConfirmGuess(AddItems(("paper towels",)))
+    assert isinstance(say(chat, group, "yep"), ItemsAdded)
+    assert open_items(service, group)[0].name == "paper towels"
+
+
+def test_nonsense_is_not_understood(chat, group):
+    assert say(chat, group, "what is the meaning of life") == Understood("not understood")
+
+
+def test_list_balances_greetings_help(chat, group):
+    assert isinstance(say(chat, group, "what's on the list"), ListShown)
+    assert isinstance(say(chat, group, "who owes what"), BalancesShown)
+    assert say(chat, group, "hi") == Understood("greeting", "Jackson")
+    assert say(chat, group, "thanks!") == Understood("thanks", "Jackson")
+    assert say(chat, group, "help") == Understood("help")
+
+
+def test_strangers_are_told_to_join_and_can_join_by_chat(chat, service, group):
+    problem = say(chat, group, "add milk", account=9999, name="Riley")
+    assert isinstance(problem, Problem) and "join" in problem.message.lower()
+    assert isinstance(say(chat, group, "count me in", account=9999, name="Riley"), Joined)
+    assert isinstance(say(chat, group, "add milk for 2.00", account=9999, name="Riley"), ItemsAdded)
+
+
+def test_mistakes_get_friendly_messages(chat, group):
+    assert isinstance(say(chat, group, "remove unicorns"), Problem)
+    assert isinstance(say(chat, group, "add milk for $0"), Problem)
